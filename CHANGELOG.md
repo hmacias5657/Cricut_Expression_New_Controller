@@ -127,3 +127,202 @@ Build number is managed automatically via `scripts/versioning.py`.
 - `tests/` directory (migrated to `test/` with PlatformIO native format)
 
 ---
+
+## Session History (migrated from AGENTS.md)
+
+### Session 16 — Automatic Build Versioning
+- Added `#define FIRMWARE_VERSION "1.0.0"` to `src/config.h` — SemVer version string
+- Added `#define FIRMWARE_BUILD __BUILD_NUMBER__` to `src/config.h` — auto-incremented build number injected via build flag
+- Created `scripts/versioning.py` — PlatformIO extra script that:
+  - Pre-build: reads `version.txt` (contains `semver buildnum`), increments build number, writes it back, injects `-D__BUILD_NUMBER__=<n>` into build flags
+  - Post-build: copies `firmware.bin` → `firmware_v{semver}_b{build}.bin` in the build directory
+- Created `version.txt` — initial state: `1.0.0 1`
+- Updated `platformio.ini` — added `extra_scripts = scripts/versioning.py`
+- Updated About screen in `display.cpp` — shows `v1.0.0 (build 1)`
+- Updated serial welcome in `main.cpp` — prints version and build number
+- Created `CHANGELOG.md` — extracted from all session logs in AGENTS.md; follows Keep a Changelog + SemVer. Includes planned v1.1.0 items for future.
+- Added `CHANGELOG.md` to file map below
+- Build verified: RAM 16.0%, Flash 26.3%
+
+### Session 14 — USB Pendrive Firmware Update
+- Added streaming file read API to `usb_drive.h/cpp` (`openFile()`, `readFile()`, `closeFile()`, `currentFileSize()`) — walks the FAT32 cluster chain incrementally instead of loading the entire file into PSRAM
+- Added `MENU_FW_CONFIRM` and `MENU_FW_PROGRESS` pages to menu system
+- When a `.bin` file is selected in the USB file browser, the menu shows a confirmation prompt ("Update firmware from this file?")
+- On confirm, calls `performFirmwareUpdate()` which:
+  - Stops motion and sets state to IDLE
+  - Opens the file via the streaming USB API (no PSRAM used)
+  - Calls `Update.begin(fwSize)` on the inactive OTA partition
+  - Streams 512-byte chunks from USB → `Update.write()` with OLED progress bar and percentage
+  - Calls `pollUSB()` between chunks to keep USB host alive
+  - On success: calls `Update.end()` for CRC validation → displays "Success! Rebooting..." → `ESP.restart()`
+  - On failure: aborts the update (`Update.abort()`) → shows error on OLED → returns to menu
+- Uses the existing `default_8MB.csv` partition table which provides two OTA app partitions (`app0` at 0x10000, `app1` at 0x340000, each 3.2 MB)
+- Display: `showFwUpdate(msg, percent)` draws progress bar with percentage; `isFwUpdateMode()` takes priority in the display loop
+- No extra `lib_deps` needed — `Update.h` is part of the Arduino ESP32 core
+- Build verified: RAM 15.9%, Flash 25.9%
+
+### Session 13 — S-Curve (Jerk-Limited) Motion Profile
+- Replaced AccelStepper library with a custom S-curve motion planner and step generator
+- Removed `accelstepper@^1.64` from `platformio.ini` dependencies
+- Added `JERK` (8000 mm/s³), `MOTION_TICK_HZ` (1000), and `STEP_PULSE_US` (2) to `config.h`
+- Rewrote `stepper.h` — removed `AccelStepper` dependency, added 7-phase S-curve profile parameters (`_t1-_t7`, `_s1-_s7`, `_v1-_v7`), `planProfile()`, `evalProfile()`, `pulseStepX/Y()`
+- Rewrote `stepper.cpp` — full 7-phase jerk-limited S-curve planner:
+  - Phase 1: jerk +J, accel 0→A (ramp up)
+  - Phase 2: jerk 0, accel = A (constant accel)
+  - Phase 3: jerk −J, accel A→0 (ramp down)
+  - Phase 4: jerk 0, accel = 0 (cruise)
+  - Phase 5: jerk −J, accel 0→−A (decel ramp)
+  - Phase 6: jerk 0, accel = −A (constant decel)
+  - Phase 7: jerk +J, accel −A→0 (decel taper)
+- Profile planner handles:
+  - Full 7-phase profile (long moves with cruise)
+  - Triangular with constant accel (medium moves, no cruise)
+  - Pure triangular (short moves, only jerk phases 1/3/5/7)
+  - Binary search for achievable V when distance is limited
+  - Fallback to trapezoidal if jerk is extremely high
+- Step generation uses rate-limited pulse spacing based on S-curve instantaneous velocity, capped at `MOTION_TICK_HZ` budget per call
+- Homing uses same direct GPIO control (no AccelStepper)
+- Build verified: RAM 15.8%, Flash 25.7%
+
+### Session 15 — Knife Compensation, Arc Support, Non-Blocking Ops, SVG/HPGL/FS Enhancements
+- **Knife compensation**: Created `knife_comp.h/cpp` — pending-move async pivot/lower/cut sequence with angle delta threshold (`KNIFE_ANGLE_THRESHOLD_DEG=15`) and configurable offset (`KNIFE_OFFSET_MM=0.75`). Uses `KNIFE_PIVOT` state and `moveComplete` atomic for lift → pivot → lower → cut flow.
+- **Atomic state**: Changed `state` and `moveComplete` from `volatile bool`/`State` to `std::atomic<State>` and `std::atomic<bool>` with `memory_order_seq_cst`; replaced `portMUX_TYPE` spinlock. Added `state.load()` cast in `onReport()` printf.
+- **Non-blocking beep**: Replaced `delay()` beeps with timestamp-based state machine (`beepOffAt`/`beepNextAt`, run from `updateBeep()` in loop).
+- **Non-blocking buttons**: `handleButtons()` uses timestamp debounce (`BTN_DEBOUNCE_MS`) saved per button.
+- **Non-blocking post-cut**: Replaced `while(state==RUNNING)` busy-waits with `PostCutAction` enum continuation pattern.
+- **Homing timeout**: Added `HOMING_MAX_STEPS` (50000) and `HOMING_MIN_STEP_US` (50) in `stepper.cpp` to prevent runaway on missing endstop.
+- **gpioSet/gpioReadRaw bank-aware**: Handles GPIOs <32 vs ≥32 separately (GPIO.out1_w1ts for 32-39).
+- **evalVelocity()**: O(1) analytical S-curve velocity function replacing `(evalProfile(elapsed+dt)-evalProfile(elapsed))/dt`.
+- **WebSocket data length**: `wifi_server.cpp` passes `len` to `_cmdCb`. `main.cpp` `handleUpload()` and `onWiFiCmd()` use `size_t dataLen`.
+- **G2/G3 arcs**: Added to `gcode_parser.cpp` — `generateArc()` with center(I,J) and radius(R) methods, segment count via `GCODE_ARC_SEGMENTS` (64), emits series of `onMove` G1 moves.
+- **SVG bezier reflection fix**: `S/s`/`T/t` commands now properly reflect the previous control point (`_prevCpX/_prevCpY`) instead of wrongly reflecting the current point.
+- **SVG primitive elements**: Added `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, `<polygon>` parsing in `svg_parser.cpp`.
+- **SVG `<g transform>`**: Basic `translate()` parser added.
+- **HPGL SC/IP commands**: Added user-unit scaling (`SC x1,y1,x2,y2`) and input P1/P2 (`IP x1,y1,x2,y2`) to `hpgl_parser.cpp`.
+- **USB disk state cleanup**: `pollUSB()` now periodically calls `mscTestUnitReady()` and resets `d.diskReady/fat.valid/mscClaimed/devHdl` on failure (P2-1).
+- **FSInfo free-cluster hint**: Reads FSInfo sector in `initFAT()` for `freeClusHint`; `findFreeCluster()` uses hint as scan start then wraps around.
+- **Directory navigation**: `menu.cpp` `enterDir()`/`leaveDir()` for navigating subdirectories in USB file browser; `enumerate()` accepts dir path.
+- **Settings persistence**: `saveSettings()`/`loadSettings()` persist language, units, mat size, char images to NVS via Preferences; `setPlotterState()` auto-loads.
+- **`$status` command**: Added serial command for comprehensive state dump.
+- **`adcToLevel` ceiling fix**: `(raw*5+4095)/4096` instead of floor truncation.
+- **`motionTask` stack**: Increased from 4096 to 8192.
+- Build: RAM 16.0%, Flash 26.3%
+
+### Session 14 — USB Pendrive Firmware Update
+- Updated `X_MAX_MM` from 200.0 to **304.8** (12″ gantry width)
+- Updated `Y_MAX_MM` from 200.0 to **609.6** (24″ max travel for 12×24″ mat)
+- Updated USER_MANUAL.md tables and example to match
+
+### Session 11 — Key Response Corrections from Cricut Expression Manual
+- Fixed Y-axis blade navigation direction: ▲ now **decreases** Y (moves toward top Y=0),
+  ▼ now **increases** Y (moves toward bottom). (0,0) = upper-left of mat.
+- Fixed homing: endstop is on the **right** side at X_MAX_MM (304.8 mm). `homeX()` now
+  moves **right** (positive direction) to hit endstop, sets position to `X_MAX_MM`,
+  backs off left.
+- Updated `onHome()` display position to `(X_MAX_MM, 0)` instead of `(0, 0)`
+- Updated `plotSVG()` display position after homing to match
+- Updated USER_MANUAL.md blade navigation table with correct Y direction annotations
+
+### Session 12 — Mode/Function Coordinate Transforms (per manual)
+- Implemented `applyMoveTransform()` called from `onMove()` before constraint — applies
+  all active mode and function transforms to each G-code coordinate in real time.
+- **Portrait**: 90° CW rotation (swap X↔Y, mirror new Y to X_MAX_MM)
+- **Flip**: mirror X (`X' = X_MAX_MM - X`)
+- **Fit to Page**: pre-scans G-code bounding box, scales uniformly to fill mat
+- **Fit to Length**: pre-scans bounding box, scales to fit the longer mat dimension
+- **Center Point**: pre-scans bounding box, offsets so blade position becomes design
+  centre (Landscape-only, per manual)
+- **Quantity**: replays file N times stacked vertically with 2 mm gap
+- **Auto Fill**: tiles copies in a grid to fill mat (max 300, per manual)
+- **Line Return**: after file completes, returns X to 0 (line start)
+- Added `scanBoundingBox()` — pre-scans PSRAM G-code buffer for min/max X,Y
+- Added `setupModeTransforms()` — called from `startCut()` to compute all scales/offsets
+- Added `modeXform` struct to hold transform state (bbox, scale, offset, replay count)
+- Mode key handlers enforce mutual exclusion of size modes (Fit to Page, Fit to Length,
+  Auto Fill) as specified in the manual
+- Center Point restricted to Landscape mode only
+- Added `memset(&modeXform, 0)` in setup() and KEY_RESETALL
+- Updated USER_MANUAL.md mode/function tables with transform descriptions
+
+### Session 1 — Initial Project Creation
+- Created project structure and all source files
+- Wrote platformio.ini, config.h, all module .h/.cpp files
+- Integrated everything in main.cpp with dual-core setup
+- Build verified (RAM 15%, Flash 27.2% — no actual compile test, manual check)
+
+### Session 2 — Keyboard + Magnification
+- Added KBD_ENABLE/KBD_* and MAG_* to config.h
+- Created keyboard.h/cpp with Plotter shift-register scanning
+- Added setZoom() to SVG parser
+- Added zoom display to OLED status view
+- Integrated keyboard and mag pot into main loop
+- Wired pin sharing (keyboard reuses button GPIOs)
+
+### Session 3 — HPGL Parser
+- Created hpgl_parser.h/cpp with IN, PU, PD, PA, PR, SP, LT commands
+- Added HPGL_UNITS_PER_MM, HPGL_PEN_PRESSURE to config.h
+- Added auto-detection in processLine() (^[A-Z]{2} prefix check)
+- Added $hpgl/$gcode toggle commands
+- Documented HPGL + Inkscape setup in README.md
+- Created AGENTS.md for session handoff
+
+### Session 4 — Plotter UI Emulation
+- Extracted full UI/behavior specs from ManualsLib (pages 8–21)
+- Created `include/plotter_ui.h` with all Plotter constants, enums, PlotterState struct
+- Modified `config.h` — added BUZZER_PIN, size dial macros, mat dimensions
+- Rewrote `display.cpp` — Plotter-style 5-line status view on 128x64 OLED
+- Rewrote `menu.h/cpp` — 5 settings sub-pages with selection
+- Rewrote `main.cpp` — comprehensive key handler for all 120+ keys, mode/function toggles, startCut(), multi-cut, beep
+
+### Session 5 — USB Flash Drive + PSRAM (native USB OTG)
+- Changed platform from `esp32dev` to `esp32-s3-devkitc-1` with PSRAM
+- Removed `USB_Host_Shield_2.0` dependency (MAX3421E not used)
+- Removed `sd_card.h/cpp`; created `psram_buffer.h/cpp` (4 MB PSRAM pool)
+- Rewrote `usb_drive.h/cpp` — ESP-IDF `usb_host.h` native USB OTG driver + MSC BOT protocol + FAT32 reader
+- Updated `config.h` — removed MAX3421E pins, added I2C expander toggle
+- Updated menu to use USBDrive enumeration instead of SD
+- Build verified successfully: RAM 15.7% SRAM, Flash 25.3%
+
+### Session 6 — SVG → G-code Caching + FAT32 Write
+- Added FAT32 write support to `usb_drive.cpp` (SCSI WRITE10, cluster allocation, directory creation, file write)
+- Added `makeDir()` and `writeFile()` public methods to `usb_drive.h`
+- Added `resolvePath()` for subdirectory navigation in `loadFile()`, `exists()`, `writeFile()`, `makeDir()`
+- Rewrote `plotSVG()` — SVG source copied to PSRAM heap, callbacks write G-code to PSRAM buffer
+- Multi-cut SVG saves to `/GCODE/BASENAME_M##.GCO` (zoom-encoded filename); single-copy plays from PSRAM
+- Only writes if file doesn't already exist (saves USB erase cycles)
+- Build verified: RAM 15.8%, Flash 25.4%
+
+### Session 7 — WiFi SSID/Password Menu Editor
+- Added `MENU_SETTINGS_WIFI` and `MENU_SETTINGS_WIFI_EDIT` menu pages
+- Added `wifiSSID[33]`, `wifiPass[65]`, `wifiChanged` flag to `PlotterState`
+- Added text editing mode to menu: `feedChar()`, `feedBackspace()`, `feedConfirm()`, `feedCancel()`
+- Plotter keyboard ASCII keys (A-Z, 0-9, space, minus, period) route to editor when menu is in editing mode
+- WiFi credentials saved to NVS (`Preferences`) via `saveWiFi()`, loaded at startup
+- `wifiChanged` flag triggers `wifiServer.begin()` re-init in `loop()` with new credentials
+- OLED display shows SSID/Password values and text editor with confirm/cancel hints
+- Build verified: RAM 15.8%, Flash 25.5%
+
+### Session 8 — Quadrature Encoder for Zoom Control
+- Removed `MAG_ENABLE`, `MAG_PIN`, `MAG_LOOKBACK`, `MAG_MIN`, `MAG_MAX` from config.h (pot was not used)
+- Removed `updateMagnification()` analog read function from main.cpp
+- Added `ENC_A_PIN` (GPIO 18) and `ENC_B_PIN` (GPIO 23) for quadrature rotary encoder
+- Implemented `updateEncoder()` with state-transition lookup table for direction decoding
+- Each encoder detent changes zoom by ±0.1x, clamped to 0.1x–4.0x range
+- Zoom defaults to 1.0x on startup; GPIO 34 is now endstop-only
+- Updated pin tables, known issues, and docs in AGENTS.md / README.md
+- Build verified: RAM 15.8%, Flash 25.5%
+
+### Session 9 — Potentiometer Calibration (5-detent snapping + menu wizard)
+- Added `SPEED_PIN` (GPIO 5) for speed potentiometer with `updateSpeed()` ADC read
+- Speed level (1-5) now controls `currentFeed` (500-3000 mm/min, interpolated)
+- Added calibration data arrays to `PlotterState` (`calSpeed[5]`, `calPressure[5]`, validity flags)
+- NVS storage: `spd_cal`, `prs_cal` blobs, `cal_flags` bitmask; load at startup, save after wizard
+- `updatePressure()` rewritten: snaps pot to 5 detent bands, updates `pressureLevel`, maps 1-5 to 0-100% duty
+- `updateSpeed()` rewritten: snaps pot to 5 detent bands, updates `speedLevel` and `currentFeed`
+- Fallback: `adcToLevel()` divides ADC range 0-4095 into 5 equal bands when no calibration exists
+- Calibration wizard in Settings menu: "Speed Cal" and "Pressure Cal" each step through 5 detents, read potentiometer on OK press, save to NVS
+- "Reset Cal" option clears both calibrations
+- OLED draws wizard state: type, step number, instructions
+- Build verified: RAM 15.8%, Flash 25.6%
+
+---
