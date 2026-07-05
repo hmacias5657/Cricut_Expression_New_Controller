@@ -3,6 +3,25 @@
 #include "config.h"
 #include "stepper.h"
 
+// ── Junction speed between two consecutive moves ──────────────
+// Returns the maximum corner speed (mm/s) given the turn angle.
+static float computeJunctionSpeed(float dx1, float dy1, float dx2, float dy2, float nominalFeed_mms) {
+    float n1 = sqrtf(dx1 * dx1 + dy1 * dy1);
+    float n2 = sqrtf(dx2 * dx2 + dy2 * dy2);
+    if (n1 < 0.001f || n2 < 0.001f) return nominalFeed_mms;
+
+    float cosTheta = (dx1 * dx2 + dy1 * dy2) / (n1 * n2);
+    if (cosTheta > 1.0f) cosTheta = 1.0f;
+    if (cosTheta < -1.0f) cosTheta = -1.0f;
+
+    float factor = sqrtf((1.0f - cosTheta) * 0.5f);
+    float scale = 1.0f - factor * 0.9f;
+
+    float jSpeed = nominalFeed_mms * scale;
+    if (jSpeed < 1.0f) jSpeed = 1.0f;
+    return jSpeed;
+}
+
 // ── Fast GPIO helpers (IRAM for speed) ──────────────────────
 
 static IRAM_ATTR void gpioSet(int pin, bool level) {
@@ -70,7 +89,7 @@ void StepperControl::pulseStepY() {
 //
 // For short moves, phases 2/6 and/or 4 are collapsed.
 
-void StepperControl::planProfile() {
+void StepperControl::planProfile(float vStart, float vEnd) {
     float D = _totalDist;   // mm  (always ≥ 0)
     float V = _feedrate;    // mm/s
     float A = ACCELERATION; // mm/s²
@@ -92,6 +111,11 @@ void StepperControl::planProfile() {
         float overrideMs = _maxFeedOverride / 60.0f;
         if (V > overrideMs) V = overrideMs;
     }
+    // Apply junction speed limits from vStart/vEnd (Phase 3.1b)
+    // This caps peak speed at corners — the profile still goes 0→V→0
+    // but V is reduced at tight corners, reducing jerk.
+    if (vStart > 0 && vStart < V) V = vStart;
+    if (vEnd > 0 && vEnd < V) V = vEnd;
 
     // Jerk time — how long to ramp accel from 0 to A (or A to 0)
     float Ta = (J > 0.001f) ? (A / J) : 0.0f;
@@ -358,6 +382,42 @@ float StepperControl::evalVelocity(float t) {
     }
 }
 
+// ── Time offset within the standard profile where velocity = v ──
+// If duringAccel=true, searches acceleration phases (1-3).
+// If duringAccel=false, searches deceleration phases (5-7).
+float StepperControl::velocityTimeInProfile(float v, bool duringAccel) const {
+    if (v <= 0.001f) return 0;
+    if (!_moveActive || _totalTime <= 0) return 0;
+
+    if (duringAccel) {
+        // Search in [0, _t1+_t2+_t3]
+        float tAccelEnd = _t1 + _t2 + _t3;
+        if (tAccelEnd <= 0) return 0;
+        float lo = 0, hi = tAccelEnd;
+        for (int i = 0; i < 25; i++) {
+            float mid = (lo + hi) * 0.5f;
+            float vm = const_cast<StepperControl*>(this)->evalVelocity(mid);
+            if (vm < v) lo = mid;
+            else hi = mid;
+            if (hi - lo < 1e-7f) break;
+        }
+        return (lo + hi) * 0.5f;
+    } else {
+        // Search in deceleration phases (5-7)
+        float tDecelStart = _t1 + _t2 + _t3 + _t4;
+        if (tDecelStart >= _totalTime) return _totalTime;
+        float lo = tDecelStart, hi = _totalTime;
+        for (int i = 0; i < 25; i++) {
+            float mid = (lo + hi) * 0.5f;
+            float vm = const_cast<StepperControl*>(this)->evalVelocity(mid);
+            if (vm > v) lo = mid;  // velocity decreasing during decel
+            else hi = mid;
+            if (hi - lo < 1e-7f) break;
+        }
+        return (lo + hi) * 0.5f;
+    }
+}
+
 // ── Public API ──────────────────────────────────────────────
 
 void StepperControl::setTarget(float x, float y, float feedrate) {
@@ -384,6 +444,21 @@ bool StepperControl::queueMove(float x, float y, float feedrate) {
     m.dirX = (m.targetStepX >= _stepX);
     m.dirY = (m.targetStepY >= _stepY);
     m.feedrate = f;
+
+    // Compute junction speed with predecessor (if any)
+    if (_queueCount > 0) {
+        int predIdx = (_queueTail == 0) ? PLANNER_BUFFER - 1 : _queueTail - 1;
+        PlannerMove& pred = _queue[predIdx];
+        float predDx = (float)(pred.targetStepX - pred.startStepX) / STEP_PER_MM;
+        float predDy = (float)(pred.targetStepY - pred.startStepY) / STEP_PER_MM;
+        float thisDx = (float)(m.targetStepX - m.startStepX) / STEP_PER_MM;
+        float thisDy = (float)(m.targetStepY - m.startStepY) / STEP_PER_MM;
+        float jSpeed = computeJunctionSpeed(predDx, predDy, thisDx, thisDy, f);
+        pred.vExit = jSpeed;
+        m.vEntry = jSpeed;
+    } else {
+        m.vEntry = 0;  // first move in queue — start from stop
+    }
 
     // Advance tail
     _queueTail = (_queueTail + 1) % PLANNER_BUFFER;
@@ -420,7 +495,17 @@ void StepperControl::dequeueAndStart() {
     _moveActive = true;
 
     enable(true);
-    planProfile();
+
+    // Determine exit speed from next queued item (if any)
+    float vExit = 0;  // default: decelerate to stop
+    float vEntry = m.vEntry;
+    if (_queueCount > 0) {
+        int nextIdx = (_queueHead + 1) % PLANNER_BUFFER;
+        if (nextIdx != _queueTail) {
+            vExit = _queue[nextIdx].vEntry;
+        }
+    }
+    planProfile(vEntry, vExit);
 
     // Advance head
     _queueHead = (_queueHead + 1) % PLANNER_BUFFER;

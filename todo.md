@@ -109,14 +109,25 @@ Next: **[deferred]** global cleanup of `globals.h` extern bridge once all Phase 
 
 ## 🟡 P3 — Nice to Have
 
-### 3.1 · G-code motion planner buffering
-**Pipeline: Medium**
+### 3.1a · G-code motion planner — ring buffer queue ✅
+**Pipeline: Medium — Phase A complete**
 
-`PLANNER_BUFFER` (16) is defined but unused. AccelStepper was replaced with
-custom S-curve code that also only buffers one move. Implement a look-ahead
-planner to queue moves and optimise corner speed.
+`PLANNER_BUFFER` (16) was defined but unused. Phase A adds a 16-slot ring
+buffer to `StepperControl`. `setTarget()` flushes + queues a single move
+(backward compat). `queueMove()` adds to the queue without flushing.
+`playFileFromBuffer()` fills the queue until full before yielding.
+Knife compensation uses `setTarget()` for pivot sequences and `queueMove()`
+for normal moves.
 
-**Files:** `src/stepper.cpp`, `src/main.cpp`
+**RAM:** 18.2% (+0.3% from queue struct), **Flash:** 26.4% (no regression)
+
+**Files:** `src/stepper.h`, `src/stepper.cpp`, `src/knife_comp.cpp`, `src/main.cpp`
+
+### 3.1b · G-code motion planner — corner speed optimization 🔲
+**Pipeline: Medium — not started**
+
+Examine adjacent queue entries by angle, compute optimal entry/exit velocity
+at corners, re-plan adjacent S-curve profiles.
 
 ### 3.2 · Paper Saver layout optimisation
 **Pipeline: Medium**

@@ -8,6 +8,8 @@ struct PlannerMove {
     int32_t startStepX{0};
     int32_t startStepY{0};
     float feedrate{0};       // mm/s
+    float vEntry{0};         // max entry velocity (mm/s) — from junction with previous move
+    float vExit{0};          // max exit velocity (mm/s) — from junction with next move
     bool dirX{true};
     bool dirY{true};
 };
@@ -75,9 +77,10 @@ private:
     float _v1, _v2, _v3, _v4, _v5, _v6, _v7;  // velocity at end of each phase
     float _totalTime;
 
-    void planProfile();
+    void planProfile(float vStart = 0, float vEnd = 0);
     float evalProfile(float t);
     float evalVelocity(float t);
+    float velocityTimeInProfile(float v, bool duringAccel) const;  // time offset where velocity = v
     void pulseStepX();
     void pulseStepY();
 
