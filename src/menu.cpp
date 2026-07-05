@@ -189,7 +189,7 @@ void PlotterMenu::select() {
                     calStep = 0;
                     enterPage(MENU_SETTINGS_CAL_DO);
                 } else if (_cursor == 2) {
-                    resetCalibration();
+                    resetCalibration(*_cs);
                     enterPage(MENU_SETTINGS_CAL);
                 }
             }
@@ -209,9 +209,9 @@ void PlotterMenu::select() {
             calStep++;
             if (calStep >= 5) {
                 if (calType == 0) {
-                    saveCalSpeed();
+                    saveCalSpeed(*_cs);
                 } else {
-                    saveCalPressure();
+                    saveCalPressure(*_cs);
                 }
                 enterPage(MENU_SETTINGS_CAL);
             }

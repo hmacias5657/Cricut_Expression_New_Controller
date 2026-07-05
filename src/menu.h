@@ -149,6 +149,6 @@ private:
 };
 
 // Calibration functions (implemented in main.cpp)
-void saveCalSpeed();
-void saveCalPressure();
-void resetCalibration();
+void saveCalSpeed(PlotterState& plotter);
+void saveCalPressure(PlotterState& plotter);
+void resetCalibration(PlotterState& plotter);

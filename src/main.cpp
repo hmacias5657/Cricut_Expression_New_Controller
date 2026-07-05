@@ -13,12 +13,15 @@
 #include "wifi_server.h"
 #include "display.h"
 #include "menu.h"
+#include "ota_update.h"
 #include "svg_parser.h"
 #include "knife_comp.h"
 #if KBD_ENABLE
 #include "keyboard.h"
 #endif
 #include "globals.h"
+#include "pot_reader.h"
+#include "calibration.h"
 #include "plotter_controller.h"
 
 StepperControl stepper;
@@ -51,7 +54,6 @@ unsigned long dwellUntil = 0;
 bool solenoidOn = false;
 int potPressure = DEFAULT_PRESSURE;
 int gcodePressure = -1;
-int smoothSpeed = -1;
 float currentFeed = DEFAULT_FEED;
 char serialBuf[GCODE_LINE_MAX];
 size_t serialIdx = 0;
@@ -834,109 +836,6 @@ void handleSerial() {
     }
 }
 
-// ─── Calibration: NVS load/save and detent snapping ────────
-
-void loadCalibration() {
-    Preferences prefs;
-    prefs.begin("plotter", true);
-    uint8_t flags = prefs.getUChar("cal_flags", 0);
-    size_t sz = prefs.getBytes("spd_cal", plotter.calSpeed, sizeof(plotter.calSpeed));
-    plotter.calSpeedValid = (flags & 1) && (sz == sizeof(plotter.calSpeed));
-    sz = prefs.getBytes("prs_cal", plotter.calPressure, sizeof(plotter.calPressure));
-    plotter.calPressureValid = (flags & 2) && (sz == sizeof(plotter.calPressure));
-    prefs.end();
-    Serial.printf("// cal: speed=%d pressure=%d\n", plotter.calSpeedValid, plotter.calPressureValid);
-}
-
-void saveCalSpeed() {
-    Preferences prefs;
-    prefs.begin("plotter", false);
-    prefs.putBytes("spd_cal", plotter.calSpeed, sizeof(plotter.calSpeed));
-    uint8_t flags = prefs.getUChar("cal_flags", 0);
-    flags |= 1;
-    prefs.putUChar("cal_flags", flags);
-    prefs.end();
-    plotter.calSpeedValid = true;
-}
-
-void saveCalPressure() {
-    Preferences prefs;
-    prefs.begin("plotter", false);
-    prefs.putBytes("prs_cal", plotter.calPressure, sizeof(plotter.calPressure));
-    uint8_t flags = prefs.getUChar("cal_flags", 0);
-    flags |= 2;
-    prefs.putUChar("cal_flags", flags);
-    prefs.end();
-    plotter.calPressureValid = true;
-}
-
-void resetCalibration() {
-    Preferences prefs;
-    prefs.begin("plotter", false);
-    prefs.remove("spd_cal");
-    prefs.remove("prs_cal");
-    prefs.putUChar("cal_flags", 0);
-    prefs.end();
-    plotter.calSpeedValid = false;
-    plotter.calPressureValid = false;
-    memset(plotter.calSpeed, 0, sizeof(plotter.calSpeed));
-    memset(plotter.calPressure, 0, sizeof(plotter.calPressure));
-}
-
-static int snapToDetent(int raw, const uint16_t cal[5]) {
-    int bestDetent = 0;
-    int bestDist = INT_MAX;
-    for (int i = 0; i < 5; i++) {
-        int d = abs(raw - (int)cal[i]);
-        int r = max(50, (int)(cal[i] * 0.05f));
-        if (d <= r && d < bestDist) {
-            bestDist = d;
-            bestDetent = i;
-        }
-    }
-    if (bestDist == INT_MAX) {
-        bestDist = INT_MAX;
-        for (int i = 0; i < 5; i++) {
-            int d = abs(raw - (int)cal[i]);
-            if (d < bestDist) {
-                bestDist = d;
-                bestDetent = i;
-            }
-        }
-    }
-    return bestDetent + 1;
-}
-
-static int adcToLevel(int raw, bool useCal, const uint16_t cal[5]) {
-    if (useCal) return snapToDetent(raw, cal);
-    return constrain((raw * 5 + 4095) / 4096, 1, 5);
-}
-
-// --- Potentiometer reading ---
-
-static int smoothPot = -1;
-
-void updatePressure() {
-    int raw = analogRead(POT_PIN);
-    if (smoothPot < 0) {
-        smoothPot = raw;
-    } else {
-        smoothPot += (raw - smoothPot) >> POT_LOOKBACK;
-    }
-    int level = adcToLevel(smoothPot, plotter.calPressureValid, plotter.calPressure);
-    if (level != (int)plotter.pressureLevel) {
-        plotter.pressureLevel = level;
-        display.setPressureLevel(level);
-        int pct = (level - 1) * 25;  // 0, 25, 50, 75, 100
-        potPressure = pct;
-        if (solenoidOn && gcodePressure < 0) {
-            int duty = map(pct, 0, 100, 0, 255);
-            ledcWrite(SOLENOID_PWM_CH, duty);
-        }
-        display.setPressure(pct);
-    }
-}
-
 // --- Non-blocking Button handling ---
 
 void handleButtons() {
@@ -1298,50 +1197,6 @@ void handleKeyboard() {
 }
 #endif
 
-// --- Speed potentiometer ---
-
-void updateSpeed() {
-    int raw = analogRead(SPEED_PIN);
-    if (smoothSpeed < 0) {
-        smoothSpeed = raw;
-    } else {
-        smoothSpeed += (raw - smoothSpeed) >> SPEED_LOOKBACK;
-    }
-    int level = adcToLevel(smoothSpeed, plotter.calSpeedValid, plotter.calSpeed);
-    if (level != (int)plotter.speedLevel) {
-        plotter.speedLevel = level;
-        display.setSpeedLevel(level);
-        currentFeed = HOMING_FEED + (MAX_FEEDRATE - HOMING_FEED) * (level - 1) / 4.0f;
-        stepper.setMaxFeedrateOverride(currentFeed);
-    }
-}
-
-// --- Quadrature encoder for zoom control ---
-
-void updateEncoder() {
-    uint8_t a = digitalRead(ENC_A_PIN);
-    uint8_t b = digitalRead(ENC_B_PIN);
-    uint8_t curr = (a << 1) | b;
-    static const int8_t table[16] = {
-        0,  1, -1,  0,
-       -1,  0,  0,  1,
-        1,  0,  0, -1,
-        0, -1,  1,  0
-    };
-    int8_t inc = table[(encPrev << 2) | curr];
-    if (inc) {
-        encPrev = curr;
-        float newZoom = currentZoom + inc * ZOOM_STEP;
-        newZoom = constrain(newZoom, ZOOM_MIN, ZOOM_MAX);
-        if (fabsf(newZoom - currentZoom) > 0.001f) {
-            currentZoom = newZoom;
-            display.setZoom(currentZoom);
-        }
-    } else {
-        encPrev = curr;
-    }
-}
-
 // --- Core 0: Motion control task ---
 
 void motionTask(void *pvParameters) {
@@ -1369,92 +1224,10 @@ void onMenuPlot(const char* path) {
     }
 }
 
-// ─── Firmware update via USB pendrive ──────────────────────────
-
-static void performFirmwareUpdate(const char* path) {
-    state = IDLE;
-    stepper.stop();
-
-    display.showFwUpdate("Opening...", 0);
-    display.update();
-
-    if (!usbDrive.openFile(path)) {
-        display.showFwUpdate("FAIL: cannot open", 0);
-        display.update();
-        delay(1500);
-        display.clearFwUpdate();
-        display.showError("Cannot open file");
-        return;
-    }
-
-    size_t fwSize = usbDrive.currentFileSize();
-    char msg[32];
-    snprintf(msg, sizeof(msg), "Size: %u KB", (unsigned)(fwSize / 1024));
-    display.showFwUpdate(msg, 0);
-    display.update();
-
-    if (!Update.begin(fwSize)) {
-        usbDrive.closeFile();
-        display.showFwUpdate("FAIL: OTA begin", 0);
-        display.update();
-        delay(1500);
-        display.clearFwUpdate();
-        display.showError("OTA begin failed");
-        return;
-    }
-
-    display.showFwUpdate("Flashing...", 0);
-    display.update();
-
-    uint8_t buf[512];
-    size_t written = 0;
-    bool ok = true;
-
-    while (written < fwSize) {
-        size_t toRead = min(sizeof(buf), fwSize - written);
-        size_t got = usbDrive.readFile(buf, toRead);
-        if (got == 0) { ok = false; break; }
-        if (Update.write(buf, got) != got) { ok = false; break; }
-        written += got;
-        int pct = (int)(written * 100 / fwSize);
-        snprintf(msg, sizeof(msg), "%d%% (%u/%u KB)", pct,
-                 (unsigned)(written / 1024), (unsigned)(fwSize / 1024));
-        display.showFwUpdate(msg, pct);
-        display.update();
-        pollUSB();
-    }
-
-    usbDrive.closeFile();
-
-    if (!ok) {
-        Update.abort();
-        display.showFwUpdate("FAIL: write error", 0);
-        display.update();
-        delay(1500);
-        display.clearFwUpdate();
-        display.showError("Firmware write failed");
-        return;
-    }
-
-    if (!Update.end()) {
-        display.showFwUpdate("FAIL: validation", 0);
-        display.update();
-        delay(1500);
-        display.clearFwUpdate();
-        display.showError("Update validation failed");
-        return;
-    }
-
-    display.showFwUpdate("Success! Rebooting...", 100);
-    display.update();
-    delay(2000);
-    ESP.restart();
-}
-
 void onFwUpdate(const char* path) {
     menuActive = false;
     display.showMenu(false);
-    performFirmwareUpdate(path);
+    performFirmwareUpdate(path, usbDrive, display);
     menuActive = true;
     display.showMenu(true);
     menu.begin();

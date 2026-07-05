@@ -49,7 +49,6 @@ extern unsigned long dwellUntil;
 extern bool solenoidOn;
 extern int potPressure;
 extern int gcodePressure;
-extern int smoothSpeed;
 extern float currentFeed;
 extern char serialBuf[GCODE_LINE_MAX];
 extern size_t serialIdx;
@@ -101,14 +100,11 @@ void onWiFiCmd(const char* cmd, size_t len);
 
 // Module function declarations for access from Controller  
 void handleSerial();
-void updatePressure();
-void updateSpeed();
-void updateEncoder();
 void handleButtons();
 void handleKeyboard();
 void updateBeep();
 void pollUSB();
-void loadCalibration();
+void loadCalibration(PlotterState& plotter);
 void motionTask(void* param);
 void beep(int freq, int duration);
 void playFileFromBuffer();

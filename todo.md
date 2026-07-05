@@ -1,125 +1,107 @@
-# Session 17 — Priority Todo
+# Session 19 — Priority Todo
 
-> Generated: 2026-06-05  
-> Codebase: Sessions 1–16 (firmware v1.0.0, build 2)
+> ⚠️ Items 1.0-1.3 and 2.1-2.3 were already implemented in prior sessions
+> (merged from session-17-improvements). Updated to reflect actual state.
+
+> Generated: 2026-07-05  
+> Codebase: Sessions 1–17 (firmware v1.0.0, build 4)
+> [Phase 0 complete — PlotterController extracted, build passes]
 
 ## Intake
 
-- **User request**: "ESP32 GCode Plotter session 17 priority tasks"
+- **User request**: "Phase 0 — Extract PlotterController, refactoring foundation"
 - **Clear**: yes
-- **Affected projects**: esp32-gcode-plotter
-- **Size**: Medium
-- **Dependency graph**: Independent (all tasks can be parallelized)
+- **Affected projects**: C_Cut_E-plotter (firmware)
+- **Size**: Large (Phases 1–3 individually are Medium)
+- **Dependency graph**: Phase 0 → Phase 1 → Phase 2 → Phase 3 (sequential dependencies)
 
 ## Execute
 
 ---
 
-## 🔴 P1 — Must Have
+## ✅ Phase 0 — Complete (commit 3ba3637)
 
-### 1.0 · Implement stub/placeholder key actions
+### 0.1 — Audit & adapt `plotter_controller.h`
+- Added 5 missing state variables (svgPlotting, svgPrevX/Y, svgBbValid, smoothPot, lastKbdScan)
+- Header grew from 207→213 lines
 
-**Pipeline: Medium**
+### 0.2 — Create `plotter_controller.cpp`
+- 339 lines with `initialize()` and `run()` methods
+- Delegates to global functions in main.cpp via `::` scope resolution
 
-Four key handlers are stubs that only print to serial. Implement real
-sequences for each:
+### 0.3 — Create `globals.h` extern bridge
+- 114 lines, extern declarations for all globals and module functions
+- Enables transitional phase while modules are extracted
 
-**`KEY_LOADMAT`** (Load Mat — line 1090):
-- Home X axis (`stepper.homeX()`)
-- Move carriage to `(0, 0)` (upper-left)
-- Set `plotter.bladeX = 0, plotter.bladeY = 0`
-- Display "Mat loaded" on OLED
-- Play confirmation beep
+### 0.4 — Create `types.h`
+- Shared type definitions: State enum, PostCutAction, ModeXForm
+- Resolved triple-definition conflicts
 
-**`KEY_UNLOADMAT`** (Unload Mat — line 1093):
-- If `state != IDLE`, ignore or stop
-- Move carriage to `(X_MAX_MM/2, 0)` (center top — clear of cutting area)
-- Display "Remove mat" on OLED
-- Play confirmation beep
+### 0.5 — Build fixes (30+ errors → 0)
+- Removed `static` from globals in main.cpp
+- Removed duplicate methods from svg_parser.h
+- Fixed callback lambda signatures (onMove takes 3 params)
+- Fixed pre-existing bugs (showMessage→showError, currentFeed scope)
 
-**`KEY_SETCUTAREA`** (Set Cut Area — line 1100):
-- Record current virtual blade position `(plotter.bladeX, plotter.bladeY)`
-- Store as `plotter.cutAreaX, plotter.cutAreaY` (or a similar
-  `plotter.cutAreaOrigin` field)
-- Display "Cut area set" on OLED
-- Play short beep
-
-**`KEY_LOADLAST`** (Load Last — line 1103):
-- If `currentFilePath[0]` is non-empty, reload and play the file
-  (same logic as `KEY_REPEATLAST` but reloads from USB/PSRAM instead
-  of just replaying the buffer)
-- If no file path is stored, show "No last file" on OLED
-
-**Files:** `src/main.cpp`, `include/plotter_ui.h`
-
-### 1.1 · Wire STOP button to GPIO
-**Pipeline: Medium**
-
-`KBD_STOP` is `-1` in config.h. The STOP key is a dedicated button outside the
-matrix. Assign a GPIO, wire it, and handle in `loop()` as an immediate abort.
-Currently the stop check at line 1585 reads `KBD_STOP` but the pin is -1 and
-nothing is wired. **Test with a physical button.**
-
-**Files:** `src/config.h`, `src/main.cpp`
-
-### 1.2 · Fix HPGL bounding box for Fit to Page / Center Point
-**Pipeline: Medium**
-
-`scanBoundingBox()` only parses G0/G1 commands. HPGL files use PA/PR/PD/PU.
-Add an HPGL-aware bounding box scan (walk PSRAM buffer, parse HPGL coordinates).
-
-**Files:** `src/main.cpp`, `src/hpgl_parser.cpp`
-
-### 1.3 · G-code M0/M1 pause — wire to state machine
-**Pipeline: Medium**
-
-Parser acknowledges M0/M1 but doesn't pause execution. Add a `PAUSED` state
-trigger from M0 and resume on serial `$resume` or keyboard CUT.
-
-**Files:** `src/gcode_parser.cpp`, `src/main.cpp`
+### Stats
+- main.cpp: 1800 → 1491 lines
+- Build: RAM 17.9% (58 KB), Flash 26.4% (882 KB)
+- 7 files changed, +740/−379 lines
 
 ---
 
-## 🟠 P2 — Should Have
+## 🔴 Phase 1 — Must Have (Quick Wins) — **ALL DONE**
 
-### 2.1 · WiFi station mode fallback
-**Pipeline: Medium**
+### 1.0 · ✅ Implement stub/placeholder key actions
 
-Currently AP-only (`WIFI_AP_MODE 1`). Add option to connect to an existing
-WiFi network (station mode). Save mode selection in NVS. Fallback to AP if
-station connection fails.
+Real implementations in `src/main.cpp` `handlePlotterKey()`: `KEY_LOADMAT`,
+`KEY_UNLOADMAT`, `KEY_SETCUTAREA`, `KEY_LOADLAST` all have real sequences.
 
-**Files:** `src/config.h`, `src/wifi_server.cpp`, `src/menu.cpp`
+### 1.1 · ✅ Wire STOP button to GPIO
 
-### 2.2 · Size dial applied to output
-**Pipeline: Medium**
+`KBD_STOP` defined as GPIO 37 in `config.h`. Handled in
+`plotter_controller.cpp` via `kbd.stopPressed()`.
 
-Size dial value is displayed but never used. Should scale character output
-(just like zoom scales SVG). Wire into `applyMoveTransform()` or add a
-size-based scaling factor to G-code playback.
+### 1.2 · ✅ Fix HPGL bounding box for Fit to Page / Center Point
 
-**Files:** `src/main.cpp`, `src/config.h`
+`scanBoundingBox()` in `main.cpp` auto-detects HPGL commands.
 
-### 2.3 · SVG `<g transform>` — support scale/rotate/skew
-**Pipeline: Medium**
+### 1.3 · ✅ G-code M0/M1 pause — wire to state machine
 
-Currently only `translate()`. Real-world SVGs use `scale()`, `rotate()`,
-and `matrix()`. Parse these and apply to all child elements.
+`gcode_parser.cpp` handles both M0 and M1, sets `state=PAUSED`.
 
-**Files:** `src/svg_parser.cpp`, `src/svg_parser.h`
+---
 
-### 2.4 · Split `main.cpp` (~1728 lines) into focused modules
-**Pipeline: Large**
+## 🔴 Phase 1 — Active Priority (Pending Extraction)
 
-Extract into separate `.h/.cpp` files:
+### 1.4 · Split `main.cpp` into focused modules
 
-| New File | Content |
-|----------|---------|
-| `src/plotter_ctrl.cpp/h` | `startCut()`, `setupModeTransforms()`, `applyMoveTransform()`, `scanBoundingBox()`, `buildGcodePath()`, `plotSVG()`, `onMenuPlot()` |
-| `src/calibration.cpp/h` | `loadCalibration()`, `saveCalSpeed()`, `saveCalPressure()`, `resetCalibration()`, `snapToDetent()`, `adcToLevel()` |
-| `src/pot_reader.cpp/h` | `updatePressure()`, `updateSpeed()`, `updateEncoder()` |
-| `src/serial_cmd.cpp/h` | `handleSerial()`, `processLine()`, `handleUpload()`, `onWiFiCmd()`, `handleMenuCmd()` |
-| `src/ota_update.cpp/h` | `performFirmwareUpdate()`, `onFwUpdate()` |
+Extract remaining modules into separate `.h/.cpp` files:
+
+| # | Task | Target File | Status |
+|---|------|-------------|--------|
+| 1 | pot_reader extraction | `src/pot_reader.cpp/h` | ⏳ In Progress |
+| 2 | calibration extraction | `src/calibration.cpp/h` | ✅ Done |
+| 3 | serial_cmd extraction | `src/serial_cmd.cpp/h` | ⏳ Pending |
+| 4 | ota_update extraction | `src/ota_update.cpp/h` | ✅ Done |
+
+Next: clean up `globals.h` extern bridge after module extraction completes.
+
+---
+
+## 🟠 P2 — Should Have — **ALL DONE**
+
+### 2.1 · ✅ WiFi station mode fallback
+
+`wifi_server.cpp` supports both `WIFI_AP` and `WIFI_STA`.
+
+### 2.2 · ✅ Size dial applied to output
+
+`applyMoveTransform()` applies `sizeScale` to output paths.
+
+### 2.3 · ✅ SVG `<g transform>` — support scale/rotate/skew
+
+`svg_parser.h` has full `TransformMatrix` with scale/rotate/skew support.
 
 ---
 
@@ -195,6 +177,12 @@ After each change, run:
 ~/.platformio/penv/bin/pio run
 ```
 
-Target: RAM ≤ 60 KB, Flash ≤ 1 MB.
+Target: RAM: 58 KB (17.9%), Flash: 882 KB (26.4%).
+
+Baseline after Phase 0: RAM 58 KB / 327 KB, Flash 882 KB / 3264 KB
+
+## Reference
+
+Full detailed plan: `plan.md` (v4)
 
 (End of file - total 160 lines)

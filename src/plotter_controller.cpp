@@ -3,7 +3,9 @@
 #include "plotter_controller.h"
 #include <cstring>
 #include "globals.h"
-  #include "knife_comp.h"
+#include "calibration.h"
+#include "pot_reader.h"
+#include "knife_comp.h"
 #include <Preferences.h>
 
 PlotterController::PlotterController() {}
@@ -95,7 +97,7 @@ void PlotterController::initialize() {
     }
 
     // Load calibration from NVS
-    loadCalibration();
+    loadCalibration(plotter);
 
     memset(&modeXform, 0, sizeof(modeXform));
 
@@ -132,7 +134,7 @@ void PlotterController::initialize() {
 
     // Speed pot initial read
     pinMode(SPEED_PIN, INPUT);
-    updateSpeed();
+    updateSpeed(plotter, display, currentFeed, stepper);
 
     wifiServer.begin(plotter.wifiSSID, plotter.wifiPass, WIFI_AP_MODE);
     wifiServer.setCmdCallback(onWiFiCmd);
@@ -152,9 +154,9 @@ void PlotterController::initialize() {
 
 void PlotterController::run() {
     handleSerial();
-    updatePressure();
-    updateSpeed();
-    updateEncoder();
+    updatePressure(plotter, display, solenoidOn, gcodePressure);
+    updateSpeed(plotter, display, currentFeed, stepper);
+    updateEncoder(currentZoom, encPrev, display);
 #if !KBD_ENABLE
     handleButtons();
 #else
