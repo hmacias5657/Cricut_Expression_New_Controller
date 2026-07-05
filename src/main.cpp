@@ -18,6 +18,8 @@
 #if KBD_ENABLE
 #include "keyboard.h"
 #endif
+#include "globals.h"
+#include "plotter_controller.h"
 
 StepperControl stepper;
 GCodeParser parser;
@@ -33,70 +35,52 @@ PlotterKeyboard kbd;
 #endif
 
 // Magnification (SVG zoom) — defaults to 1.0x on startup
-static float currentZoom = MAG_DEFAULT;
+float currentZoom = MAG_DEFAULT;
 
 // Quadrature encoder state
-static uint8_t encPrev = 0;
+uint8_t encPrev = 0;
 
 // Plotter Expression UI runtime state
 PlotterState plotter;
 
 // State machine
-enum State { IDLE, RUNNING, HOMING, DWELL, PLAYING_SD, PAUSED, PLOTTING_SVG, KNIFE_PIVOT };
-static std::atomic<State> state{IDLE};
-static std::atomic<bool> moveComplete{false};
-static unsigned long dwellUntil = 0;
-static bool solenoidOn = false;
-static int potPressure = DEFAULT_PRESSURE;
-static int gcodePressure = -1;
-static int smoothSpeed = -1;
-static float currentFeed = DEFAULT_FEED;
-static char serialBuf[GCODE_LINE_MAX];
-static size_t serialIdx = 0;
-static bool menuActive = false;
-static bool hpglMode = false;  // explicit HPGL mode; auto-detect when false
+
+std::atomic<State> state{IDLE};
+std::atomic<bool> moveComplete{false};
+unsigned long dwellUntil = 0;
+bool solenoidOn = false;
+int potPressure = DEFAULT_PRESSURE;
+int gcodePressure = -1;
+int smoothSpeed = -1;
+float currentFeed = DEFAULT_FEED;
+char serialBuf[GCODE_LINE_MAX];
+size_t serialIdx = 0;
+bool menuActive = false;
+bool hpglMode = false;  // explicit HPGL mode; auto-detect when false
 
 // File playback from PSRAM buffer
-static size_t filePlayOffset = 0;   // current read position in psramBuf
-static char currentFilePath[80] = "";
+size_t filePlayOffset = 0;   // current read position in psramBuf
+char currentFilePath[80] = "";
 
 // Multi-cut tracking
-static int multiCutPass = 0;
+int multiCutPass = 0;
 
 // Non-blocking beep state
-static bool beeping = false;
-static unsigned long beepOffAt = 0;
-static unsigned long beepNextAt = 0;
-static int beepPatternIdx = 0;
-static const int* beepPatternPtr = nullptr;
+bool beeping = false;
+unsigned long beepOffAt = 0;
+unsigned long beepNextAt = 0;
+int beepPatternIdx = 0;
+const int* beepPatternPtr = nullptr;
 
 // Non-blocking post-cut action state
-enum PostCutAction { POST_NONE, POST_LINE_RETURN, POST_MULTI_CUT, POST_REPLAY_COPY };
-static PostCutAction postCutAction = POST_NONE;
+
+PostCutAction postCutAction = POST_NONE;
 
 // Shift/character sequencing
-static int shiftMode = 0; // 0=normal, 1=shift, 2=shift-lock
+int shiftMode = 0; // 0=normal, 1=shift, 2=shift-lock
 
 // --- Mode/Function Transform State ---
-static struct {
-    // Bounding box of current design (mm)
-    float bbMinX, bbMinY, bbMaxX, bbMaxY;
-    bool  bbValid;
-
-    // Fit to Page / Fit to Length scale factor
-    float scaleX, scaleY;
-
-    // Center Point offset (blade position - design center)
-    float centerOffX, centerOffY;
-
-    // Quantity / Auto Fill replay
-    int   replayRemaining;
-    float replayOffY;       // Y offset per copy
-    int   autoFillCols;     // copies across
-    int   autoFillRow;      // current row
-    int   autoFillCol;      // current column
-    float autoFillOffX;     // X offset per copy in row
-} modeXform;
+ModeXForm modeXform;
 
 // Forward declarations
 void processLine(const char* line, size_t len = 0);
@@ -111,6 +95,9 @@ void playFileFromBuffer();
 void usbError(const char* msg);
 static void setupModeTransforms();
 static void applyMoveTransform(float &x, float &y);
+
+// Controller instance
+PlotterController ctrl;
 
 // --- G-code callback implementations ---
 
@@ -203,13 +190,13 @@ void onFile(const char* filename) {
 
 // --- SVG plotting callback ---
 
-static bool svgPlotting = false;
-static float svgPrevX = 0, svgPrevY = 0;
-static char gcodePath[64] = "";
+bool svgPlotting = false;
+float svgPrevX = 0, svgPrevY = 0;
+char gcodePath[64] = "";
 
 // Bounding box accumulation during SVG conversion (P3-3)
-static float svgBbMinX, svgBbMinY, svgBbMaxX, svgBbMaxY;
-static bool svgBbValid;
+float svgBbMinX, svgBbMinY, svgBbMaxX, svgBbMaxY;
+bool svgBbValid;
 
 void svgMoveTo(float x, float y) {
     svgPrevX = x; svgPrevY = y;
@@ -393,7 +380,7 @@ void beepError() {
     beeping = true;
 }
 
-static void updateBeep() {
+void updateBeep() {
     if (!beeping) return;
     unsigned long now = millis();
 
@@ -431,7 +418,7 @@ static void updateBeep() {
 #else
 void beep(int, int) {}
 void beepError() {}
-static void updateBeep() {}
+void updateBeep() {}
 #endif
 
 // ─── Show error on display + sound beep pattern ─────────────
@@ -495,7 +482,7 @@ static void scanBoundingBox() {
     
     if (isHPGL) {
         // Handle HPGL file
-        HPGLParser::HPGLBBox hb = hpgl.hpglScanBBox(psramBuf.data(), psramBuf.size());
+        HPGLParser::HPGLBBox hb = hpgl.hpglScanBBox(psramBuf.buffer(), psramBuf.size());
         if (hb.valid) {
             modeXform.bbMinX = hb.minX;
             modeXform.bbMaxX = hb.maxX;
@@ -849,7 +836,7 @@ void handleSerial() {
 
 // ─── Calibration: NVS load/save and detent snapping ────────
 
-static void loadCalibration() {
+void loadCalibration() {
     Preferences prefs;
     prefs.begin("plotter", true);
     uint8_t flags = prefs.getUChar("cal_flags", 0);
@@ -1138,18 +1125,18 @@ void handlePlotterKey(int key) {
         case KEY_LOADMAT:
             if (state == IDLE) {
                 stepper.homeX();
-                stepper.setTarget(0, 0, plotter.currentFeed);
+                stepper.setTarget(0, 0, currentFeed);
                 plotter.bladeX = 0;
                 plotter.bladeY = 0;
                 beep(BEEP_FREQ, BEEP_SHORT_MS);
-                display.showMessage("Mat loaded");
+                display.showError("Mat loaded");
             }
             break;
         case KEY_UNLOADMAT:
             if (state == IDLE) {
-                stepper.setTarget(X_MAX_MM / 2, 0, plotter.currentFeed);
+                stepper.setTarget(X_MAX_MM / 2, 0, currentFeed);
                 beep(BEEP_FREQ, BEEP_SHORT_MS);
-                display.showMessage("Remove mat");
+                display.showError("Remove mat");
             }
             break;
         case KEY_MATSIZE:
@@ -1160,7 +1147,7 @@ void handlePlotterKey(int key) {
             plotter.cutAreaX = plotter.bladeX;
             plotter.cutAreaY = plotter.bladeY;
             beep(BEEP_FREQ, BEEP_SHORT_MS);
-            display.showMessage("Cut area set");
+            display.showError("Cut area set");
             break;
         case KEY_LOADLAST:
             if (currentFilePath[0] && (usbDrive.isReady() || psramBuf.isReady())) {
@@ -1169,8 +1156,8 @@ void handlePlotterKey(int key) {
                 }
                 startCut();
             } else {
-                display.showMessage("No last file");
-                beep(BEEP_FREQ_ERR, BEEP_SHORT_MS);
+                display.showError("No last file");
+                beep(BEEP_FREQ, BEEP_SHORT_MS);
             }
             break;
 
@@ -1476,324 +1463,11 @@ void onFwUpdate(const char* path) {
 // --- Setup ---
 
 void setup() {
-    Serial.begin(115200);
-    Serial.printf("\nPlotter Firmware v%s (build %d)\n", FIRMWARE_VERSION, FIRMWARE_BUILD);
-    Serial.println("Type $help for commands");
-
-    pinMode(ENDSTOP_PIN, INPUT_PULLUP);
-#if !KBD_ENABLE
-  #if BTN_UP_PIN < 255
-    pinMode(BTN_UP_PIN, INPUT_PULLUP);
-  #endif
-  #if BTN_DOWN_PIN < 255
-    pinMode(BTN_DOWN_PIN, INPUT_PULLUP);
-  #endif
-  #if BTN_SELECT_PIN < 255
-    pinMode(BTN_SELECT_PIN, INPUT_PULLUP);
-  #endif
-  #if BTN_BACK_PIN < 255
-    pinMode(BTN_BACK_PIN, INPUT_PULLUP);
-  #endif
-#endif
-
-    ledcSetup(SOLENOID_PWM_CH, SOLENOID_PWM_FREQ, SOLENOID_PWM_RES);
-    ledcAttachPin(SOLENOID_PIN, SOLENOID_PWM_CH);
-    ledcWrite(SOLENOID_PWM_CH, 0);
-
-    stepper.init();
-
-    // PSRAM buffer for file operations
-    if (!psramBuf.begin()) {
-        Serial.printf("error: %s\n", psramBuf.errorMsg());
-    } else {
-        Serial.printf("PSRAM buffer ready (%u bytes)\n", psramBuf.capacity());
-    }
-
-    // USB flash drive
-    if (usbDrive.begin()) {
-        Serial.println("USB host started");
-    } else {
-        Serial.println("USB host init failed");
-    }
-
-    GCodeParser::Callbacks cb;
-    cb.onMove = onMove;
-    cb.onSetSpeed = onSetSpeed;
-    cb.onHome = onHome;
-    cb.onSolenoid = onSolenoid;
-    cb.onReport = onReport;
-    cb.onDwell = onDwell;
-    cb.onFile = onFile;
-    cb.onPause = [](){ state.store(PAUSED); beep(BEEP_FREQ, BEEP_SHORT_MS); };
-    cb.onError = onError;
-    parser.begin(cb);
-
-    {
-        HPGLParser::Callbacks hcb;
-        hcb.onMove = onMove;
-        hcb.onSolenoid = onSolenoid;
-        hcb.onReport = onReport;
-        hcb.onError = onError;
-        hpgl.begin(hcb);
-        Serial.println("HPGL ready");
-    }
-
-    // Wire Plotter UI state
-    display.setPlotterState(&plotter);
-    menu.setPlotterState(&plotter);
-
-    // Initialize WiFi credentials from config.h defaults, then NVS override
-    strncpy(plotter.wifiSSID, WIFI_SSID, sizeof(plotter.wifiSSID) - 1);
-    strncpy(plotter.wifiPass, WIFI_PASS, sizeof(plotter.wifiPass) - 1);
-    {
-        Preferences prefs;
-        prefs.begin("plotter", true);
-        String ssid = prefs.getString("wifi_ssid", "");
-        String pass = prefs.getString("wifi_pass", "");
-        if (ssid.length() > 0) {
-            strncpy(plotter.wifiSSID, ssid.c_str(), sizeof(plotter.wifiSSID) - 1);
-        }
-        if (pass.length() > 0) {
-            strncpy(plotter.wifiPass, pass.c_str(), sizeof(plotter.wifiPass) - 1);
-        }
-        prefs.end();
-    }
-
-    // Load calibration from NVS
-    loadCalibration();
-
-    memset(&modeXform, 0, sizeof(modeXform));
-
-    display.begin();
-    display.setState("IDLE");
-    display.setPressure(DEFAULT_PRESSURE);
-    display.setZoom(currentZoom);
-    display.setSpeedLevel(plotter.speedLevel);
-    display.setPressureLevel(plotter.pressureLevel);
-    display.setSizeInches(plotter.sizeInches);
-
-#if BUZZER_PIN >= 0
-    ledcSetup(BUZZER_PWM_CH, BUZZER_PWM_FREQ, BUZZER_PWM_RES);
-    ledcAttachPin(BUZZER_PIN, BUZZER_PWM_CH);
-#endif
-    beep(BEEP_FREQ, BEEP_SHORT_MS);
-    delay(100);
-    beep(BEEP_FREQ, BEEP_LONG_MS);
-
-#if KBD_ENABLE
-    kbd.begin();
-    Serial.println("Keyboard OK");
-#endif
-
-    menu.begin();
-    menu.setPlotCb(onMenuPlot);
-    menu.setFwUpdateCb(onFwUpdate);
-    menu.setUSBDrive(&usbDrive);
-
-    // Quadrature encoder for zoom
-    pinMode(ENC_A_PIN, INPUT_PULLUP);
-    pinMode(ENC_B_PIN, INPUT_PULLUP);
-    encPrev = (digitalRead(ENC_A_PIN) << 1) | digitalRead(ENC_B_PIN);
-
-    // Speed pot initial read
-    pinMode(SPEED_PIN, INPUT);
-    updateSpeed();
-
-    wifiServer.begin(plotter.wifiSSID, plotter.wifiPass, WIFI_AP_MODE);
-    wifiServer.setCmdCallback(onWiFiCmd);
-
-    display.setIP(WiFi.softAPIP().toString().c_str());
-
-    xTaskCreatePinnedToCore(
-        motionTask,
-        "motion",
-        8192,
-        NULL,
-        1,
-        NULL,
-        0
-    );
+    ctrl.initialize();
 }
 
 // --- Main loop (Core 1) ---
 
 void loop() {
-    handleSerial();
-    updatePressure();
-    updateSpeed();
-    updateEncoder();
-#if !KBD_ENABLE
-    handleButtons();
-#else
-    handleKeyboard();
-#endif
-    wifiServer.handleClient();
-
-    // Poll USB host stack (required for native USB OTG host)
-    pollUSB();
-
-    // Restart WiFi if credentials changed via menu
-    if (plotter.wifiChanged) {
-        plotter.wifiChanged = false;
-        Serial.printf("// restarting WiFi with SSID: %s\n", plotter.wifiSSID);
-        wifiServer.begin(plotter.wifiSSID, plotter.wifiPass, WIFI_AP_MODE);
-        display.setIP(WiFi.softAPIP().toString().c_str());
-    }
-
-    updateBeep();
-
-    // Update display (fw update > error > menu > status)
-    if (display.isFwUpdateMode()) {
-        display.update();
-    } else if (display.isErrorMode()) {
-        display.update();
-    } else if (menuActive) {
-        display.drawMenu(menu);
-    } else {
-        display.update();
-    }
-
-    // STOP button check (dedicated pin, not in matrix)
-#if KBD_ENABLE
-    if (kbd.stopPressed()) {
-        State s = state.load();
-        if (s == RUNNING || s == PLAYING_SD || s == PAUSED) {
-            psramBuf.clear();
-            state.store(IDLE);
-            stepper.stop();
-            beep(BEEP_FREQ, BEEP_LONG_MS);
-            Serial.println("// stopped");
-        }
-    }
-#endif
-
-    bool mc = moveComplete.exchange(false);
-    if (mc) {
-        display.setPosition(stepper.currentX(), stepper.currentY());
-        Serial.println("ok");
-    }
-
-    // ── KNIFE_PIVOT: after pivot move completes, lower blade and continue ──
-    if (state.load() == KNIFE_PIVOT && mc) {
-        knifeExecutePending();
-        if (!knifeHasPendingMove()) {
-            state.store(RUNNING);
-        }
-    }
-
-    switch (state.load()) {
-        case DWELL:
-            if (millis() >= dwellUntil) {
-                state.store(IDLE);
-                Serial.println("ok");
-            }
-            break;
-
-        case PLAYING_SD: {
-            playFileFromBuffer();
-            // File finished — apply post-cut transforms + replay (non-blocking)
-            if (state.load() == IDLE) {
-                // ── Line Return: go back to X origin ──
-                if (plotter.funcs.lineReturn && stepper.isHomed()) {
-                    stepper.setTarget(0, stepper.currentY(), DEFAULT_FEED);
-                    state.store(RUNNING);
-                    postCutAction = POST_LINE_RETURN;
-                    break;
-                }
-
-                // ── Multi-cut pass ──
-                if (plotter.cutsRemaining > 0) {
-                    plotter.cutsRemaining--;
-                    if (plotter.cutsRemaining > 0 && currentFilePath[0]) {
-                        bool ok = false;
-                        if (usbDrive.isReady()) {
-                            ok = usbDrive.loadFile(currentFilePath, psramBuf);
-                        }
-                        if (ok) {
-                            filePlayOffset = 0;
-                            postCutAction = POST_MULTI_CUT;
-                            state.store(PLAYING_SD);
-                            Serial.printf("// multi-cut pass %d/%d\n",
-                                          plotter.cutsRemaining,
-                                          plotter.funcs.multiCut + 1);
-                            break;
-                        }
-                    }
-                }
-
-                // ── Quantity / Auto Fill replay ──
-                if (modeXform.replayRemaining > 0 && currentFilePath[0]) {
-                    modeXform.replayRemaining--;
-                    bool ok = false;
-                    if (usbDrive.isReady()) {
-                        ok = usbDrive.loadFile(currentFilePath, psramBuf);
-                    }
-                    if (ok) {
-                        onSolenoid(false, 0);
-                        float copyOffX = 0, copyOffY = modeXform.replayOffY;
-                        if (plotter.mode == MODE_AUTOFILL && modeXform.autoFillCols > 1) {
-                            modeXform.autoFillCol++;
-                            if (modeXform.autoFillCol >= modeXform.autoFillCols) {
-                                modeXform.autoFillCol = 0;
-                                modeXform.autoFillRow++;
-                            }
-                            copyOffX = modeXform.autoFillCol * modeXform.autoFillOffX;
-                            copyOffY = modeXform.autoFillRow * modeXform.replayOffY;
-                        }
-                        float targetX = copyOffX;
-                        float targetY = constrain(stepper.currentY() + copyOffY, 0, Y_MAX_MM);
-                        stepper.setTarget(constrain(targetX, 0, X_MAX_MM), targetY, DEFAULT_FEED * 2);
-                        state.store(RUNNING);
-                        postCutAction = POST_REPLAY_COPY;
-                        break;
-                    }
-                }
-                plotter.cutsRemaining = 0;
-                modeXform.replayRemaining = 0;
-                postCutAction = POST_NONE;
-            }
-            break;
-        }
-
-        case PAUSED:
-            stepper.enable(false);
-            break;
-
-        default:
-            break;
-    }
-
-    // Non-blocking post-cut continuation
-    if (mc && postCutAction != POST_NONE) {
-        if (postCutAction == POST_LINE_RETURN) {
-            postCutAction = POST_NONE;
-            if (plotter.cutsRemaining > 0 && currentFilePath[0]) {
-                bool ok = usbDrive.isReady() ? usbDrive.loadFile(currentFilePath, psramBuf) : false;
-                if (ok) {
-                    filePlayOffset = 0;
-                    state.store(PLAYING_SD);
-                    return;
-                }
-            }
-            if (modeXform.replayRemaining > 0 && currentFilePath[0]) {
-                bool ok = usbDrive.isReady() ? usbDrive.loadFile(currentFilePath, psramBuf) : false;
-                if (ok) {
-                    onSolenoid(false, 0);
-                    float offY = modeXform.replayOffY;
-                    float ty = constrain(stepper.currentY() + offY, 0, Y_MAX_MM);
-                    stepper.setTarget(0, ty, DEFAULT_FEED * 2);
-                    state.store(RUNNING);
-                    postCutAction = POST_REPLAY_COPY;
-                    return;
-                }
-            }
-            plotter.cutsRemaining = 0;
-            modeXform.replayRemaining = 0;
-        } else if (postCutAction == POST_REPLAY_COPY) {
-            postCutAction = POST_NONE;
-            filePlayOffset = 0;
-            state.store(PLAYING_SD);
-            Serial.printf("// replay copy %d\n", modeXform.replayRemaining + 1);
-        }
-    }
+    ctrl.run();
 }

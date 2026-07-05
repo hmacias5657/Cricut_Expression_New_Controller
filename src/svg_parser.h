@@ -63,8 +63,7 @@ private:
     TransformMatrix _transformStack[MAX_TRANSFORM_STACK];
     int _transformDepth{0};
 
-    void parseViewBox(const char* attr);
-    void parsePath(const char* d);
+    
     float nextNum(const char*& p);
     char nextCmd(const char*& p);
     void doMove(float x, float y);
