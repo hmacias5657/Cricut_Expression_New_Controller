@@ -115,12 +115,18 @@ public:
     const ModeXForm& getModeXform() const { return modeXform; }
     void setModeXform(const ModeXForm& value) { modeXform = value; }
 
-    // Public callbacks — accessible from global wrappers during transition
+    // Exposed for serial_cmd.cpp (write access to serial buffer)
+    char* getSerialBuf() { return serialBuf; }
+    PlotterState& getPlotterState() { return plotter; }
+    float getCurrentZoom() const { return currentZoom; }
+    void setCurrentZoom(float value) { currentZoom = value; }
+
+    // Public callbacks
     void onSolenoid(bool on, float pressure);
     void onReport();
     void setupModeTransforms();
 
-    // Public helpers — accessible from global wrappers during transition
+    // Public helpers
     void beep(int freq, int duration);
     void startCut();
     void usbError(const char* msg);

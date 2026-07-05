@@ -10,14 +10,15 @@
 #include "wifi_server.h"
 #include "display.h"
 #include "menu.h"
-#include "globals.h"
+#include "plotter_controller.h"
+extern PlotterController ctrl;
 #include "serial_cmd.h"
 
 void handleMenuCmd(const char* cmd) {
-    if (strcmp(cmd, "up") == 0) menu.up();
-    else if (strcmp(cmd, "down") == 0) menu.down();
-    else if (strcmp(cmd, "ok") == 0 || strcmp(cmd, "select") == 0) menu.select();
-    else if (strcmp(cmd, "back") == 0 || strcmp(cmd, "exit") == 0) menu.back();
+    if (strcmp(cmd, "up") == 0) ctrl.getMenu().up();
+    else if (strcmp(cmd, "down") == 0) ctrl.getMenu().down();
+    else if (strcmp(cmd, "ok") == 0 || strcmp(cmd, "select") == 0) ctrl.getMenu().select();
+    else if (strcmp(cmd, "back") == 0 || strcmp(cmd, "exit") == 0) ctrl.getMenu().back();
 }
 
 void processLine(const char* line, size_t len) {
@@ -31,37 +32,38 @@ void processLine(const char* line, size_t len) {
                 handleUpload(line + 8, len - 8);
             }
         } else if (strcmp(line, "$files") == 0) {
-            usbDrive.listFiles(Serial);
+            ctrl.getUSBDrive().listFiles(Serial);
         } else if (strcmp(line, "$pause") == 0) {
-            if (state == PLAYING_SD) { state = PAUSED; }
+            if (ctrl.getState().load() == PLAYING_SD) { ctrl.getState().store(PAUSED); }
         } else if (strcmp(line, "$resume") == 0) {
-            if (state == PAUSED) { state = PLAYING_SD; }
+            if (ctrl.getState().load() == PAUSED) { ctrl.getState().store(PLAYING_SD); }
         } else if (strcmp(line, "$stop") == 0) {
-            psramBuf.clear();
-            state = IDLE;
-            stepper.stop();
+            ctrl.getPSRAMBuffer().clear();
+            ctrl.getState().store(IDLE);
+            ctrl.getStepper().stop();
         } else if (strcmp(line, "$pressure") == 0) {
-            int pct = (gcodePressure >= 0) ? gcodePressure : potPressure;
+            int pct = (ctrl.getGCodePressure() >= 0) ? ctrl.getGCodePressure() : ctrl.getPotPressure();
             Serial.printf("// pressure: %d%%\n", pct);
         } else if (strcmp(line, "$menu") == 0 || strcmp(line, "$exit") == 0) {
-            menuActive = !menuActive;
-            display.showMenu(menuActive);
-            if (menuActive) menu.begin();
-            Serial.printf("// menu %s\n", menuActive ? "ON" : "OFF");
+            bool ma = !ctrl.getMenuActive();
+            ctrl.setMenuActive(ma);
+            ctrl.getDisplay().showMenu(ma);
+            if (ma) ctrl.getMenu().begin();
+            Serial.printf("// menu %s\n", ma ? "ON" : "OFF");
         } else if (strncmp(line, "$menu ", 6) == 0) {
             handleMenuCmd(line + 6);
         } else if (strcmp(line, "$hpgl") == 0) {
-            hpglMode = true;
+            ctrl.setHpglMode(true);
             Serial.println("// HPGL mode ON");
         } else if (strcmp(line, "$gcode") == 0) {
-            hpglMode = false;
+            ctrl.setHpglMode(false);
             Serial.println("// HPGL mode OFF");
         } else if (strcmp(line, "$status") == 0) {
-            int pct = (gcodePressure >= 0) ? gcodePressure : potPressure;
+            int pct = (ctrl.getGCodePressure() >= 0) ? ctrl.getGCodePressure() : ctrl.getPotPressure();
             Serial.printf("{\"mode\":%d,\"speed\":%d,\"pressure\":%d,"
                           "\"x\":%.2f,\"y\":%.2f,\"state\":%d,\"zoom\":%.2f}\n",
-                          plotter.mode, plotter.speedLevel, plotter.pressureLevel,
-                          stepper.currentX(), stepper.currentY(), (int)state.load(), currentZoom);
+                          ctrl.getPlotterState().mode, ctrl.getPlotterState().speedLevel, ctrl.getPlotterState().pressureLevel,
+                          ctrl.getStepper().currentX(), ctrl.getStepper().currentY(), (int)ctrl.getState().load(), ctrl.getCurrentZoom());
         } else if (strcmp(line, "$help") == 0) {
             Serial.println("$upload $files $pause $resume $stop $pressure $menu $hpgl $gcode $status");
         }
@@ -69,12 +71,12 @@ void processLine(const char* line, size_t len) {
     }
 
     if (line[0] == '?') {
-        onReport();
+        ctrl.onReport();
         return;
     }
 
     // Auto-detect HPGL vs G-code
-    bool isHPGL = hpglMode;
+    bool isHPGL = ctrl.getHpglMode();
     if (!isHPGL) {
         // Heuristic: line starts with 2 uppercase letters (HPGL command)
         const char* s = line;
@@ -85,9 +87,9 @@ void processLine(const char* line, size_t len) {
     }
 
     if (isHPGL) {
-        hpgl.parseLine(line);
+        ctrl.getHPGLParser().parseLine(line);
     } else {
-        parser.parseLine(line);
+        ctrl.getGCodeParser().parseLine(line);
     }
 }
 
@@ -105,26 +107,26 @@ void handleUpload(const char* data, size_t dataLen) {
     size_t contentLen = dataLen - (content - data);
 
     // Buffer into PSRAM
-    if (!psramBuf.isReady()) {
+    if (!ctrl.getPSRAMBuffer().isReady()) {
         Serial.println("error: PSRAM not ready");
         return;
     }
-    psramBuf.clear();
-    if (contentLen > psramBuf.capacity()) {
-        usbError(ERR_FILE_TOO_LARGE);
+    ctrl.getPSRAMBuffer().clear();
+    if (contentLen > ctrl.getPSRAMBuffer().capacity()) {
+        ctrl.usbError(ERR_FILE_TOO_LARGE);
         return;
     }
-    if (!psramBuf.write((const uint8_t*)content, contentLen)) {
-        if (psramBuf.isFull()) {
-            usbError(ERR_FILE_TOO_LARGE);
+    if (!ctrl.getPSRAMBuffer().write((const uint8_t*)content, contentLen)) {
+        if (ctrl.getPSRAMBuffer().isFull()) {
+            ctrl.usbError(ERR_FILE_TOO_LARGE);
         }
         return;
     }
-    strncpy(currentFilePath, filename, sizeof(currentFilePath) - 1);
+    ctrl.setCurrentFilePath(filename);
     Serial.printf("// buffered %s (%zu bytes) in PSRAM\n", filename, contentLen);
 
     // Optionally save to USB drive if available
-    if (usbDrive.isReady()) {
+    if (ctrl.getUSBDrive().isReady()) {
         // USB write not implemented yet — saved in PSRAM only
         Serial.println("// file in PSRAM only (USB write TBD)");
     }
@@ -136,18 +138,23 @@ void onWiFiCmd(const char* msg, size_t len) {
         return;
     }
     processLine(msg);
-    wifiServer.broadcast(msg);
+    ctrl.getWiFiServer().broadcast(msg);
 }
 
 void handleSerial() {
     while (Serial.available()) {
         char c = Serial.read();
         if (c == '\n') {
-            serialBuf[serialIdx] = '\0';
-            if (serialIdx > 0) processLine(serialBuf);
-            serialIdx = 0;
-        } else if (c != '\r' && serialIdx < GCODE_LINE_MAX - 1) {
-            serialBuf[serialIdx++] = c;
+            size_t idx = ctrl.getSerialIdx();
+            char* buf = ctrl.getSerialBuf();
+            buf[idx] = '\0';
+            if (idx > 0) processLine(buf);
+            ctrl.setSerialIdx(0);
+        } else if (c != '\r' && ctrl.getSerialIdx() < GCODE_LINE_MAX - 1) {
+            char* buf = ctrl.getSerialBuf();
+            size_t idx = ctrl.getSerialIdx();
+            buf[idx] = c;
+            ctrl.setSerialIdx(idx + 1);
         }
     }
 }

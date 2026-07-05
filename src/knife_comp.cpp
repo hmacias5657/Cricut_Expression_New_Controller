@@ -4,8 +4,8 @@
 #include <math.h>
 #include <Arduino.h>
 
-extern StepperControl stepper;
-extern void onSolenoid(bool on, float pressure);
+#include "plotter_controller.h"
+extern PlotterController ctrl;
 
 static float _lastX = 0, _lastY = 0;
 static float _bladeAngle = 0;
@@ -18,8 +18,8 @@ static float _pendingX = 0, _pendingY = 0, _pendingFeed = 0;
 static bool  _pendingPenDown = false;
 
 void knifeCompReset() {
-    _lastX = stepper.currentX();
-    _lastY = stepper.currentY();
+    _lastX = ctrl.getStepper().currentX();
+    _lastY = ctrl.getStepper().currentY();
     _bladeAngle   = 0;
     _bladeDown    = false;
     _initialized  = false;
@@ -35,11 +35,11 @@ void knifeExecutePending() {
     _pendingValid = false;
 
     // Lower blade for the actual cut
-    onSolenoid(true, -1);
+    ctrl.onSolenoid(true, -1);
     _bladeDown = true;
 
     // Issue the original cut move
-    stepper.setTarget(_pendingX, _pendingY, _pendingFeed);
+    ctrl.getStepper().setTarget(_pendingX, _pendingY, _pendingFeed);
 }
 
 void knifeMove(float x, float y, float feed, bool penDown) {
@@ -49,7 +49,7 @@ void knifeMove(float x, float y, float feed, bool penDown) {
 
     if (dist < 0.01f) {
         if (penDown != _bladeDown) {
-            onSolenoid(penDown, -1);
+            ctrl.onSolenoid(penDown, -1);
             _bladeDown = penDown;
         }
         return;
@@ -66,7 +66,7 @@ void knifeMove(float x, float y, float feed, bool penDown) {
         float threshRad = KNIFE_ANGLE_THRESHOLD_DEG * M_PI / 180.0f;
         if (fabsf(delta) > threshRad) {
             // Lift blade
-            onSolenoid(false, -1);
+            ctrl.onSolenoid(false, -1);
             _bladeDown = false;
 
             // Pivot: move forward in the new direction
@@ -76,7 +76,7 @@ void knifeMove(float x, float y, float feed, bool penDown) {
             if (pivotX > X_MAX_MM) pivotX = X_MAX_MM;
             if (pivotY < 0) pivotY = 0;
             if (pivotY > Y_MAX_MM) pivotY = Y_MAX_MM;
-            stepper.setTarget(pivotX, pivotY, feed * 0.5f);
+            ctrl.getStepper().setTarget(pivotX, pivotY, feed * 0.5f);
 
             // Stash the real move for later (after pivot completes)
             _pendingX = x;
@@ -94,10 +94,10 @@ void knifeMove(float x, float y, float feed, bool penDown) {
 #endif
 
     if (penDown != _bladeDown) {
-        onSolenoid(penDown, -1);
+        ctrl.onSolenoid(penDown, -1);
         _bladeDown = penDown;
     }
-    stepper.queueMove(x, y, feed);
+    ctrl.getStepper().queueMove(x, y, feed);
 
     _lastX = x;
     _lastY = y;

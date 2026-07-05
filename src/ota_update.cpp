@@ -1,13 +1,14 @@
 #include <Arduino.h>
 #include <Update.h>
 #include "ota_update.h"
-#include "globals.h"
+#include "plotter_controller.h"
+extern PlotterController ctrl;
 
 // ─── Firmware update via USB pendrive ──────────────────────────
 
 void performFirmwareUpdate(const char* path, USBDrive& usbDrive, PlotterDisplay& display) {
-    state = IDLE;
-    stepper.stop();
+    ctrl.getState().store(IDLE);
+    ctrl.getStepper().stop();
 
     display.showFwUpdate("Opening...", 0);
     display.update();

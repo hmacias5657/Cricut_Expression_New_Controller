@@ -4,7 +4,6 @@
 #include "plotter_ui.h"
 #include "display.h"
 #include "stepper.h"
-#include "globals.h"
 #include "pot_reader.h"
 
 // --- ADC utility — shared with calibration ---
@@ -42,7 +41,7 @@ int adcToLevel(int raw, bool useCal, const uint16_t cal[5]) {
 
 static int smoothPot = -1;
 
-void updatePressure(PlotterState& plotter, PlotterDisplay& display, bool solenoidOn, int gcodePressure) {
+void updatePressure(PlotterState& plotter, PlotterDisplay& display, bool solenoidOn, int gcodePressure, int& potPressure) {
     int raw = analogRead(POT_PIN);
     if (smoothPot < 0) {
         smoothPot = raw;

@@ -4,13 +4,14 @@
 #include <cstring>
 #include <ctype.h>
 #include "svg_parser.h"
-#include "globals.h"
 #include "calibration.h"
 #include "pot_reader.h"
 #include "serial_cmd.h"
 #include "knife_comp.h"
 #include "ota_update.h"
 #include <Preferences.h>
+
+extern void motionTask(void* param);
 
 PlotterController::PlotterController() {}
 
@@ -158,7 +159,7 @@ void PlotterController::initialize() {
 
 void PlotterController::run() {
     handleSerial();
-    updatePressure(plotter, display, solenoidOn, gcodePressure);
+    updatePressure(plotter, display, solenoidOn, gcodePressure, potPressure);
     updateSpeed(plotter, display, currentFeed, stepper);
     updateEncoder(currentZoom, encPrev, display);
 #if !KBD_ENABLE
