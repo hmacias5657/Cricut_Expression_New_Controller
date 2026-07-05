@@ -82,8 +82,10 @@ Extract remaining modules into separate `.h/.cpp` files:
 |---|------|-------------|--------|
 | 1 | pot_reader extraction | `src/pot_reader.cpp/h` | ✅ Done (build verified) |
 | 2 | calibration extraction | `src/calibration.cpp/h` | ✅ Done |
-| 3 | serial_cmd extraction | `src/serial_cmd.cpp/h` | ⏳ Pending |
+| 3 | serial_cmd extraction | `src/serial_cmd.cpp/h` | ✅ Done (build verified) |
 | 4 | ota_update extraction | `src/ota_update.cpp/h` | ✅ Done (build verified) |
+
+Phase 3 module extraction complete. Phase 4.2 globals.h cleanup done (removed redundant loadCalibration decl). Remaining backlog items in Phase 3/4.
 
 Next: **[deferred]** global cleanup of `globals.h` extern bridge once all Phase 1 modules are extracted.
 

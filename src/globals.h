@@ -102,7 +102,6 @@ void handleButtons();
 void handleKeyboard();
 void updateBeep();
 void pollUSB();
-void loadCalibration(PlotterState& plotter);
 void motionTask(void* param);
 void beep(int freq, int duration);
 void usbError(const char* msg);
