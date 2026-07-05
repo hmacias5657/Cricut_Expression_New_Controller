@@ -361,29 +361,78 @@ float StepperControl::evalVelocity(float t) {
 // ── Public API ──────────────────────────────────────────────
 
 void StepperControl::setTarget(float x, float y, float feedrate) {
+    queueFlush();
+    queueMove(x, y, feedrate);
+}
+
+bool StepperControl::queueMove(float x, float y, float feedrate) {
+    if (_queueCount >= PLANNER_BUFFER) return false;  // queue full
+
     float f = constrain(feedrate, 10.0f, MAX_FEEDRATE) / 60.0f; // mm/s
     float cx = currentX();
     float cy = currentY();
     float dx = x - cx;
     float dy = y - cy;
     float dist = sqrtf(dx * dx + dy * dy);
+    if (dist < 0.001f) return true;  // zero-length move, silently ignore
 
-    _startStepX = _stepX;
-    _startStepY = _stepY;
-    _targetStepX = round(x * STEP_PER_MM);
-    _targetStepY = round(y * STEP_PER_MM);
-    _dirX = (_targetStepX >= _stepX);
-    _dirY = (_targetStepY >= _stepY);
+    PlannerMove& m = _queue[_queueTail];
+    m.startStepX = _stepX;
+    m.startStepY = _stepY;
+    m.targetStepX = round(x * STEP_PER_MM);
+    m.targetStepY = round(y * STEP_PER_MM);
+    m.dirX = (m.targetStepX >= _stepX);
+    m.dirY = (m.targetStepY >= _stepY);
+    m.feedrate = f;
+
+    // Advance tail
+    _queueTail = (_queueTail + 1) % PLANNER_BUFFER;
+    _queueCount++;
+
+    // If nothing is currently executing, start this move immediately
+    if (!_moveActive) {
+        dequeueAndStart();
+    }
+
+    return true;
+}
+
+void StepperControl::dequeueAndStart() {
+    if (_queueCount == 0) return;
+
+    const PlannerMove& m = _queue[_queueHead];
+    _startStepX = m.startStepX;
+    _startStepY = m.startStepY;
+    _targetStepX = m.targetStepX;
+    _targetStepY = m.targetStepY;
+    _dirX = m.dirX;
+    _dirY = m.dirY;
     digitalWrite(X_DIR_PIN, _dirX ? HIGH : LOW);
     digitalWrite(Y_DIR_PIN, _dirY ? HIGH : LOW);
 
-    _totalDist = dist;
-    _feedrate = f;
+    _totalDist = sqrtf(
+        (float)(_targetStepX - _startStepX) * (float)(_targetStepX - _startStepX) +
+        (float)(_targetStepY - _startStepY) * (float)(_targetStepY - _startStepY)
+    ) / STEP_PER_MM;
+    _feedrate = m.feedrate;
     _moveStartUs = esp_timer_get_time();
     _lastStepUs = _moveStartUs;
+    _moveActive = true;
 
     enable(true);
     planProfile();
+
+    // Advance head
+    _queueHead = (_queueHead + 1) % PLANNER_BUFFER;
+    _queueCount--;
+}
+
+void StepperControl::queueFlush() {
+    _queueHead = 0;
+    _queueTail = 0;
+    _queueCount = 0;
+    _moveActive = false;
+    enable(false);
 }
 
 void StepperControl::moveRelative(float dx, float dy, float feedrate) {
@@ -395,8 +444,7 @@ void StepperControl::moveRelative(float dx, float dy, float feedrate) {
 }
 
 void StepperControl::stop() {
-    _moveActive = false;
-    enable(false);
+    queueFlush();
 }
 
 float StepperControl::targetX() {
@@ -423,8 +471,14 @@ void StepperControl::run() {
     if (elapsed >= _totalTime) {
         _stepX = _targetStepX;
         _stepY = _targetStepY;
-        _moveActive = false;
-        enable(false);
+
+        // If queue has more moves, start next one
+        if (_queueCount > 0) {
+            dequeueAndStart();
+        } else {
+            _moveActive = false;
+            enable(false);
+        }
         return;
     }
 
@@ -479,8 +533,14 @@ void StepperControl::run() {
         if (elapsed >= _totalTime) {
             _stepX = _targetStepX;
             _stepY = _targetStepY;
-            _moveActive = false;
-            enable(false);
+
+            // If queue has more moves, start next one
+            if (_queueCount > 0) {
+                dequeueAndStart();
+            } else {
+                _moveActive = false;
+                enable(false);
+            }
             return;
         }
         dist = evalProfile(elapsed);

@@ -2,6 +2,16 @@
 #include <cstdint>
 #include "config.h"
 
+struct PlannerMove {
+    int32_t targetStepX{0};
+    int32_t targetStepY{0};
+    int32_t startStepX{0};
+    int32_t startStepY{0};
+    float feedrate{0};       // mm/s
+    bool dirX{true};
+    bool dirY{true};
+};
+
 class StepperControl {
 public:
     void init();
@@ -10,7 +20,12 @@ public:
     void moveRelative(float dx, float dy, float feedrate);
     void homeX();
     bool isHomed() { return _homed; }
-    bool isRunning() { return _moveActive; }
+    bool isRunning() { return _moveActive || _queueCount > 0; }
+    bool queueMove(float x, float y, float feedrate);  // push to ring buffer
+    bool isQueueFull() const { return _queueCount >= PLANNER_BUFFER; }
+    bool isQueueEmpty() const { return _queueCount == 0; }
+    int queueRemaining() const { return PLANNER_BUFFER - _queueCount; }
+    void queueFlush();  // clear queue + stop
     void run();
     void stop();
     float currentX() { return (float)_stepX / STEP_PER_MM; }
@@ -65,4 +80,13 @@ private:
     float evalVelocity(float t);
     void pulseStepX();
     void pulseStepY();
+
+    // Motion planner ring buffer
+    static constexpr int PLANNER_QUEUE_SIZE = PLANNER_BUFFER;
+    PlannerMove _queue[PLANNER_QUEUE_SIZE];
+    int _queueHead{0};
+    int _queueTail{0};
+    int _queueCount{0};
+
+    void dequeueAndStart();  // pop head, plan profile, begin
 };

@@ -97,7 +97,7 @@ void knifeMove(float x, float y, float feed, bool penDown) {
         onSolenoid(penDown, -1);
         _bladeDown = penDown;
     }
-    stepper.setTarget(x, y, feed);
+    stepper.queueMove(x, y, feed);
 
     _lastX = x;
     _lastY = y;

@@ -661,8 +661,6 @@ void playFileFromBuffer() {
         state = IDLE;
         return;
     }
-    if (state == RUNNING) return;
-
     size_t end = psramBuf.size();
     char line[GCODE_LINE_MAX];
 
@@ -682,7 +680,9 @@ void playFileFromBuffer() {
 
         processLine(line);
 
-        if (state == RUNNING) return;
+        // Fill queue — yield only when queue is full or non-move state change
+        if (stepper.isQueueFull()) return;
+        if (state != PLAYING_SD) return;
     }
 
     // File fully consumed
