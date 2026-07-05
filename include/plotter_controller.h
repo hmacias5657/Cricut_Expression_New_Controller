@@ -120,6 +120,11 @@ public:
     void onReport();
     void setupModeTransforms();
 
+    // Public helpers — accessible from global wrappers during transition
+    void beep(int freq, int duration);
+    void startCut();
+    void usbError(const char* msg);
+
 private:
     // Global object instances
     StepperControl stepper;
@@ -209,11 +214,10 @@ private:
     void plotSVG(const char* path);
     void handleButtons();
     void handlePlotterKey(int key);
-    void beep(int freq, int duration);
     void beepError();
-    void startCut();
+    void updateBeep();
+    void handleKeyboard();
     void playFileFromBuffer();
-    void usbError(const char* msg);
     void applyMoveTransform(float &x, float &y);
     void buildGcodePath(const char* svgPath, float zoom, char* out, size_t outSize);
     void svgMoveTo(float x, float y);

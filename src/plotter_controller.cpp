@@ -65,7 +65,7 @@ void PlotterController::initialize() {
     cb.onReport = [this](){ this->onReport(); };
     cb.onDwell = [this](unsigned long ms){ this->onDwell(ms); };
     cb.onFile = [this](const char* filename){ this->onFile(filename); };
-    cb.onPause = [this](){ ::state.store(PAUSED); ::beep(BEEP_FREQ, BEEP_SHORT_MS); };
+    cb.onPause = [this](){ this->state.store(PAUSED); this->beep(BEEP_FREQ, BEEP_SHORT_MS); };
     cb.onError = [this](const char* msg){ this->onError(msg); };
     parser.begin(cb);
 
@@ -117,9 +117,9 @@ void PlotterController::initialize() {
     ledcSetup(BUZZER_PWM_CH, BUZZER_PWM_FREQ, BUZZER_PWM_RES);
     ledcAttachPin(BUZZER_PIN, BUZZER_PWM_CH);
 #endif
-    ::beep(BEEP_FREQ, BEEP_SHORT_MS);
+    this->beep(BEEP_FREQ, BEEP_SHORT_MS);
     delay(100);
-    ::beep(BEEP_FREQ, BEEP_LONG_MS);
+    this->beep(BEEP_FREQ, BEEP_LONG_MS);
 
 #if KBD_ENABLE
     kbd.begin();
@@ -200,7 +200,7 @@ void PlotterController::run() {
             psramBuf.clear();
             state.store(IDLE);
             stepper.stop();
-            ::beep(BEEP_FREQ, BEEP_LONG_MS);
+            this->beep(BEEP_FREQ, BEEP_LONG_MS);
             Serial.println("// stopped");
         }
     }
@@ -229,7 +229,7 @@ void PlotterController::run() {
             break;
 
         case PLAYING_SD: {
-            ::playFileFromBuffer();
+            this->playFileFromBuffer();
             // File finished — apply post-cut transforms + replay (non-blocking)
             if (state.load() == IDLE) {
                 // Line Return: go back to X origin
@@ -781,4 +781,464 @@ void PlotterController::plotSVG(const char* path) {
     filePlayOffset = 0;
     state = PLAYING_SD;
     svgPlotting = false;
+}
+
+// ─── Beeper ──────────────────────────────────────────────
+
+#if BUZZER_PIN >= 0
+void PlotterController::beep(int freq, int duration) {
+    if (!plotter.soundOn) return;
+    ledcWriteTone(BUZZER_PWM_CH, freq);
+    beepOffAt = millis() + duration;
+    beeping = true;
+}
+
+void PlotterController::beepError() {
+    if (!plotter.soundOn) return;
+    beepPatternPtr = (const int[]) BEEP_ERROR_PATTERN;
+    beepPatternIdx = 0;
+    beepNextAt = 0;
+    beeping = true;
+}
+
+void PlotterController::updateBeep() {
+    if (!beeping) return;
+    unsigned long now = millis();
+
+    if (beepPatternPtr) {
+        if (now >= beepNextAt) {
+            if (beepPatternPtr[beepPatternIdx] > 0) {
+                ledcWriteTone(BUZZER_PWM_CH, BEEP_FREQ);
+                beepOffAt = now + beepPatternPtr[beepPatternIdx];
+                beepPatternIdx++;
+                if (beepPatternPtr[beepPatternIdx] > 0) {
+                    beepNextAt = beepOffAt + beepPatternPtr[beepPatternIdx];
+                    beepPatternIdx++;
+                } else {
+                    beepNextAt = beepOffAt;
+                    beepPatternIdx++;
+                }
+            } else {
+                beeping = false;
+                beepPatternPtr = nullptr;
+                ledcWriteTone(BUZZER_PWM_CH, 0);
+            }
+        } else if (beepOffAt > 0 && now >= beepOffAt) {
+            ledcWriteTone(BUZZER_PWM_CH, 0);
+            beepOffAt = 0;
+        }
+    } else {
+        if (now >= beepOffAt) {
+            ledcWriteTone(BUZZER_PWM_CH, 0);
+            beeping = false;
+        }
+    }
+}
+#else
+void PlotterController::beep(int, int) {}
+void PlotterController::beepError() {}
+void PlotterController::updateBeep() {}
+#endif
+
+// ─── Error display + beep ──────────────────────────────────
+
+void PlotterController::usbError(const char* msg) {
+    Serial.printf("error: %s\n", msg);
+    display.setState(msg);
+    display.showError(msg);
+    beepError();
+}
+
+// ─── Start cut ─────────────────────────────────────────────
+
+void PlotterController::startCut() {
+    if (this->state == RUNNING || this->state == PLAYING_SD) return;
+    this->beep(BEEP_FREQ, BEEP_SHORT_MS);
+    this->multiCutPass = 0;
+    int passes = (this->plotter.funcs.multiCut > 0) ? (this->plotter.funcs.multiCut + 1) : 1;
+    this->plotter.cutsRemaining = passes;
+    Serial.printf("// cut started passes=%d mode=%d\n", passes, this->plotter.mode);
+    if (this->currentFilePath[0] && (this->usbDrive.isReady() || this->psramBuf.isReady())) {
+        if (this->usbDrive.isReady()) {
+            this->usbDrive.loadFile(this->currentFilePath, this->psramBuf);
+        }
+        this->setupModeTransforms();
+        this->filePlayOffset = 0;
+        if (this->psramBuf.size() > 0) {
+            this->state = PLAYING_SD;
+        }
+    }
+}
+
+// ─── File playback from PSRAM buffer ───────────────────────
+
+void PlotterController::playFileFromBuffer() {
+    if (!this->psramBuf.isReady() || this->psramBuf.size() == 0) {
+        this->state = IDLE;
+        return;
+    }
+    size_t end = this->psramBuf.size();
+    char line[GCODE_LINE_MAX];
+
+    while (this->filePlayOffset < end) {
+        int i = 0;
+        while (this->filePlayOffset < end && i < GCODE_LINE_MAX - 1) {
+            char c = (char)this->psramBuf.at(this->filePlayOffset++);
+            if (c == '\n') break;
+            if (c == '\r') continue;
+            line[i++] = c;
+        }
+        line[i] = '\0';
+
+        const char* p = line;
+        while (*p == ' ') p++;
+        if (!*p || *p == ';' || *p == '(') continue;
+
+        ::processLine(line);
+
+        if (this->stepper.isQueueFull()) return;
+        if (this->state != PLAYING_SD) return;
+    }
+
+    this->psramBuf.clear();
+    this->state = IDLE;
+    Serial.println("// done");
+    this->wifiServer.broadcast("// done");
+}
+
+// ─── Non-blocking button handling ──────────────────────────
+
+void PlotterController::handleButtons() {
+    static unsigned long lastBtnTime = 0;
+    unsigned long now = millis();
+    if (now - lastBtnTime < BTN_DEBOUNCE_MS) return;
+
+#if BTN_UP_PIN < 255
+    static bool lastUp = HIGH;
+    bool up = digitalRead(BTN_UP_PIN);
+    if (up == LOW && lastUp == HIGH) {
+        if (this->menuActive) this->menu.up();
+        lastBtnTime = now;
+    }
+    lastUp = up;
+#endif
+
+#if BTN_DOWN_PIN < 255
+    static bool lastDown = HIGH;
+    bool down = digitalRead(BTN_DOWN_PIN);
+    if (down == LOW && lastDown == HIGH) {
+        if (this->menuActive) this->menu.down();
+        lastBtnTime = now;
+    }
+    lastDown = down;
+#endif
+
+#if BTN_SELECT_PIN < 255
+    static bool lastSel = HIGH;
+    bool sel = digitalRead(BTN_SELECT_PIN);
+    if (sel == LOW && lastSel == HIGH) {
+        if (this->menuActive) this->menu.select();
+        lastBtnTime = now;
+    }
+    lastSel = sel;
+#endif
+
+#if BTN_BACK_PIN < 255
+    static bool lastBack = HIGH;
+    bool back = digitalRead(BTN_BACK_PIN);
+    if (back == LOW && lastBack == HIGH) {
+        if (this->menuActive) this->menu.back();
+        else { this->menuActive = true; this->display.showMenu(true); this->menu.begin(); }
+        lastBtnTime = now;
+    }
+    lastBack = back;
+#endif
+}
+
+// ─── Key handling ─────────────────────────────────────────
+
+void PlotterController::handlePlotterKey(int key) {
+    this->beep(BEEP_FREQ, BEEP_SHORT_MS);
+
+    // ── Global keys (work even in menu) ──
+    switch (key) {
+        case KEY_SOUNDONOFF:
+            this->plotter.soundOn = !this->plotter.soundOn;
+            Serial.printf("// sound %s\n", this->plotter.soundOn ? "ON" : "OFF");
+            return;
+        case KEY_SETTINGS:
+            this->menuActive = !this->menuActive;
+            this->display.showMenu(this->menuActive);
+            if (this->menuActive) this->menu.begin();
+            return;
+        default:
+            break;
+    }
+
+    // ── Menu mode: route navigation keys ──
+    if (this->menuActive) {
+        if (this->menu.isEditing()) {
+            if (key == KEY_OK || key == KEY_MOVERIGHT) {
+                this->menu.feedConfirm();
+            } else if (key == KEY_MOVELEFT || key == KEY_SETTINGS) {
+                this->menu.feedCancel();
+            } else if (key == KEY_BACKSPACE) {
+                this->menu.feedBackspace();
+            } else if (key >= KEY_A && key <= KEY_Z) {
+                char c = 'A' + (key - KEY_A);
+                if (this->shiftMode) c = tolower(c);
+                this->menu.feedChar(c);
+                if (this->shiftMode == 1) this->shiftMode = 0;
+                this->plotter.shiftState = this->shiftMode;
+            } else if (key >= KEY_0 && key <= KEY_9) {
+                this->menu.feedChar('0' + (key - KEY_0));
+            } else if (key == KEY_SPACE) {
+                this->menu.feedChar(' ');
+            } else if (key == KEY_MINUS) {
+                this->menu.feedChar('-');
+            } else if (key == KEY_PERIOD) {
+                this->menu.feedChar('.');
+            }
+            return;
+        }
+        switch (key) {
+            case KEY_MOVEUP:        this->menu.up();     break;
+            case KEY_MOVEDN:        this->menu.down();   break;
+            case KEY_MOVELEFT:      this->menu.back();   break;
+            case KEY_MOVERIGHT:
+            case KEY_CUT:
+            case KEY_OK:            this->menu.select(); break;
+            default:                                       break;
+        }
+        return;
+    }
+
+    // ── Status mode: Plotter Expression key actions ──
+    switch (key) {
+        case KEY_MOVEUPLEFT:
+            this->plotter.bladeX -= 1.0f; this->plotter.bladeY -= 1.0f; break;
+        case KEY_MOVEUP:
+            this->plotter.bladeY -= 1.0f; break;
+        case KEY_MOVEUPRIGHT:
+            this->plotter.bladeX += 1.0f; this->plotter.bladeY -= 1.0f; break;
+        case KEY_MOVELEFT:
+            this->plotter.bladeX -= 1.0f; break;
+        case KEY_MOVERIGHT:
+            this->plotter.bladeX += 1.0f; break;
+        case KEY_MOVEDNLEFT:
+            this->plotter.bladeX -= 1.0f; this->plotter.bladeY += 1.0f; break;
+        case KEY_MOVEDN:
+            this->plotter.bladeY += 1.0f; break;
+        case KEY_MOVEDNRIGHT:
+            this->plotter.bladeX += 1.0f; this->plotter.bladeY += 1.0f; break;
+
+        case KEY_SHIFT:
+            this->shiftMode = (this->shiftMode == 1) ? 0 : 1;
+            this->plotter.shiftState = this->shiftMode;
+            break;
+        case KEY_CUT_SHIFTLOCK:
+            this->shiftMode = (this->shiftMode == 2) ? 0 : 2;
+            this->plotter.shiftLock = (this->shiftMode == 2);
+            this->plotter.shiftState = this->shiftMode;
+            break;
+
+        case KEY_SPACE:
+            if (this->plotter.charCount < MAX_ONSCREEN_CHARS) {
+                this->plotter.chars[this->plotter.charCount++] = ' ';
+                this->plotter.chars[this->plotter.charCount] = '\0';
+            }
+            break;
+        case KEY_BACKSPACE:
+            if (this->plotter.charCount > 0) {
+                this->plotter.charCount--;
+                this->plotter.chars[this->plotter.charCount] = '\0';
+            }
+            break;
+        case KEY_CHARDISPLAY:
+            memset(this->plotter.chars, 0, MAX_ONSCREEN_CHARS);
+            this->plotter.charCount = 0;
+            this->plotter.cursorPos = 0;
+            Serial.println("// display cleared");
+            break;
+        case KEY_RESETALL:
+            memset(this->plotter.chars, 0, MAX_ONSCREEN_CHARS);
+            this->plotter.charCount = 0;
+            this->plotter.cursorPos = 0;
+            this->plotter.mode = MODE_LANDSCAPE;
+            this->plotter.funcs = PlotterFunctions{};
+            this->plotter.quantityCopies = 1;
+            this->plotter.sizeInches = SIZE_DEFAULT_INCHES;
+            memset(&this->modeXform, 0, sizeof(this->modeXform));
+            this->shiftMode = 0;
+            this->plotter.shiftState = 0;
+            this->plotter.shiftLock = false;
+            Serial.println("// all reset");
+            break;
+        case KEY_REPEATLAST:
+            if (this->psramBuf.size() > 0) {
+                this->filePlayOffset = 0;
+                this->state = PLAYING_SD;
+            }
+            break;
+
+        case KEY_LOADMAT:
+            if (this->state == IDLE) {
+                this->stepper.homeX();
+                this->stepper.setTarget(0, 0, this->currentFeed);
+                this->plotter.bladeX = 0;
+                this->plotter.bladeY = 0;
+                this->beep(BEEP_FREQ, BEEP_SHORT_MS);
+                this->display.showError("Mat loaded");
+            }
+            break;
+        case KEY_UNLOADMAT:
+            if (this->state == IDLE) {
+                this->stepper.setTarget(X_MAX_MM / 2, 0, this->currentFeed);
+                this->beep(BEEP_FREQ, BEEP_SHORT_MS);
+                this->display.showError("Remove mat");
+            }
+            break;
+        case KEY_MATSIZE:
+            this->plotter.matSize = (this->plotter.matSize == MAT_12X12) ? MAT_12X24 : MAT_12X12;
+            Serial.printf("// mat size: %s\n", MAT_LABELS[this->plotter.matSize]);
+            break;
+        case KEY_SETCUTAREA:
+            this->plotter.cutAreaX = this->plotter.bladeX;
+            this->plotter.cutAreaY = this->plotter.bladeY;
+            this->beep(BEEP_FREQ, BEEP_SHORT_MS);
+            this->display.showError("Cut area set");
+            break;
+        case KEY_LOADLAST:
+            if (this->currentFilePath[0] && (this->usbDrive.isReady() || this->psramBuf.isReady())) {
+                if (this->usbDrive.isReady()) {
+                    this->usbDrive.loadFile(this->currentFilePath, this->psramBuf);
+                }
+                this->startCut();
+            } else {
+                this->display.showError("No last file");
+                this->beep(BEEP_FREQ, BEEP_SHORT_MS);
+            }
+            break;
+
+        case KEY_PORTRAIT:
+            this->plotter.mode = (this->plotter.mode == MODE_PORTRAIT) ? MODE_LANDSCAPE : MODE_PORTRAIT;
+            Serial.printf("// mode: %s\n", MODE_LABELS[this->plotter.mode]);
+            break;
+        case KEY_FITPAGE:
+            if (this->plotter.mode != MODE_FITPAGE) {
+                this->plotter.mode = MODE_FITPAGE;
+                this->plotter.quantityCopies = 1;
+                this->plotter.autoFillCopies = AUTOFILL_MAX_COPIES;
+            } else {
+                this->plotter.mode = MODE_LANDSCAPE;
+            }
+            Serial.printf("// mode: %s\n", MODE_LABELS[this->plotter.mode]);
+            break;
+        case KEY_FITLENGTH:
+            if (this->plotter.mode != MODE_FITLENGTH) {
+                this->plotter.mode = MODE_FITLENGTH;
+                this->plotter.quantityCopies = 1;
+                this->plotter.autoFillCopies = AUTOFILL_MAX_COPIES;
+            } else {
+                this->plotter.mode = MODE_LANDSCAPE;
+            }
+            Serial.printf("// mode: %s\n", MODE_LABELS[this->plotter.mode]);
+            break;
+        case KEY_MIXMATCH:
+            this->plotter.mode = (this->plotter.mode == MODE_MIXMATCH) ? MODE_LANDSCAPE : MODE_MIXMATCH;
+            Serial.printf("// mode: %s\n", MODE_LABELS[this->plotter.mode]);
+            break;
+        case KEY_QUANTITY:
+            if (this->plotter.mode != MODE_QUANTITY) {
+                this->plotter.mode = MODE_QUANTITY;
+                if (this->plotter.quantityCopies < 2) this->plotter.quantityCopies = 2;
+                this->plotter.autoFillCopies = AUTOFILL_MAX_COPIES;
+            } else {
+                this->plotter.mode = MODE_LANDSCAPE;
+            }
+            Serial.printf("// mode: %s qty=%d\n", MODE_LABELS[this->plotter.mode], this->plotter.quantityCopies);
+            break;
+        case KEY_AUTOFILL:
+            if (this->plotter.mode != MODE_AUTOFILL) {
+                this->plotter.mode = MODE_AUTOFILL;
+                this->plotter.quantityCopies = 1;
+            } else {
+                this->plotter.mode = MODE_LANDSCAPE;
+            }
+            Serial.printf("// mode: %s\n", MODE_LABELS[this->plotter.mode]);
+            break;
+        case KEY_MATERIALSAVER:
+            this->plotter.funcs.paperSaver = !this->plotter.funcs.paperSaver;
+            Serial.printf("// paper saver %s\n", this->plotter.funcs.paperSaver ? "ON" : "OFF");
+            break;
+
+        case KEY_MULTICUT:
+            {
+                uint8_t next = (this->plotter.funcs.multiCut + 1) % 4;
+                this->plotter.funcs.multiCut = next;
+                const char* labels[] = {"Off", "2x", "3x", "4x"};
+                Serial.printf("// multi cut: %s\n", labels[next]);
+            }
+            break;
+        case KEY_CENTERPOINT:
+            if (this->plotter.mode == MODE_LANDSCAPE) {
+                this->plotter.funcs.centerPoint = !this->plotter.funcs.centerPoint;
+                Serial.printf("// center point %s\n", this->plotter.funcs.centerPoint ? "ON" : "OFF");
+            } else {
+                Serial.println("// center point requires landscape mode");
+            }
+            break;
+        case KEY_LINERETURN:
+            this->plotter.funcs.lineReturn = !this->plotter.funcs.lineReturn;
+            break;
+        case KEY_FLIP:
+            this->plotter.funcs.flip = !this->plotter.funcs.flip;
+            break;
+
+        case KEY_CUT:
+            this->startCut();
+            break;
+
+        case KEY_OK:
+            this->menuActive = true;
+            this->display.showMenu(true);
+            this->menu.begin();
+            break;
+
+        default:
+            if (key >= KEY_A && key <= KEY_Z) {
+                char c = 'A' + (key - KEY_A);
+                if (this->shiftMode) c = tolower(c);
+                if (this->plotter.charCount < MAX_ONSCREEN_CHARS) {
+                    this->plotter.chars[this->plotter.charCount++] = c;
+                    this->plotter.chars[this->plotter.charCount] = '\0';
+                }
+                if (this->shiftMode == 1) this->shiftMode = 0;
+                this->plotter.shiftState = this->shiftMode;
+            } else if (key >= KEY_0 && key <= KEY_9) {
+                char c = '0' + (key - KEY_0);
+                if (this->plotter.charCount < MAX_ONSCREEN_CHARS) {
+                    this->plotter.chars[this->plotter.charCount++] = c;
+                    this->plotter.chars[this->plotter.charCount] = '\0';
+                }
+            }
+            break;
+    }
+
+    float maxX = MAT_WIDTH_MM[this->plotter.matSize];
+    float maxY = MAT_HEIGHT_MM[this->plotter.matSize];
+    this->plotter.bladeX = constrain(this->plotter.bladeX, 0, maxX);
+    this->plotter.bladeY = constrain(this->plotter.bladeY, 0, maxY);
+    this->display.setPosition(this->plotter.bladeX, this->plotter.bladeY);
+}
+
+void PlotterController::handleKeyboard() {
+    unsigned long now = millis();
+    if (now - this->lastKbdScan < KBD_DEBOUNCE_MS) return;
+    this->lastKbdScan = now;
+
+    int key = this->kbd.scan();
+    if (key < 0) return;
+
+    this->handlePlotterKey(key);
 }

@@ -80,12 +80,7 @@ extern ModeXForm modeXform;
 
 void onReport();
 
-// Module function declarations for access from Controller
-void handleButtons();
-void handleKeyboard();
-void updateBeep();
 void pollUSB();
-void motionTask(void* param);
 void beep(int freq, int duration);
 void usbError(const char* msg);
-void playFileFromBuffer();
+void motionTask(void* param);
