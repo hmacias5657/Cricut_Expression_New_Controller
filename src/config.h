@@ -153,6 +153,7 @@
 
 // Gap between copies in Quantity/Auto-Fill modes (mm)
 #define COPY_GAP_MM     2.0f
+#define PAPER_SAVER_GAP_MM 0.8f   // tight gap when Paper Saver enabled
 
 // G-code arc support: number of linear segments to approximate a 360° arc
 #define GCODE_ARC_SEGMENTS 64

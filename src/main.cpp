@@ -582,10 +582,11 @@ static void setupModeTransforms() {
 
     // Quantity — stack copies vertically
     if (plotter.mode == MODE_QUANTITY && plotter.quantityCopies > 1) {
+        float gap = plotter.funcs.paperSaver ? PAPER_SAVER_GAP_MM : COPY_GAP_MM;
         modeXform.replayRemaining = plotter.quantityCopies - 1;
         if (modeXform.bbValid) {
             float h = (modeXform.bbMaxY - modeXform.bbMinY) * modeXform.scaleY;
-            modeXform.replayOffY = h + 2.0f;
+            modeXform.replayOffY = h + gap;
         } else {
             modeXform.replayOffY = 10.0f;
         }
@@ -595,6 +596,7 @@ static void setupModeTransforms() {
 
     // Auto Fill — tile to fill mat
     if (plotter.mode == MODE_AUTOFILL) {
+        float gap = plotter.funcs.paperSaver ? PAPER_SAVER_GAP_MM : COPY_GAP_MM;
         modeXform.replayRemaining = AUTOFILL_MAX_COPIES;
         modeXform.autoFillCol = 0;
         modeXform.autoFillRow = 0;
@@ -602,15 +604,15 @@ static void setupModeTransforms() {
             float cw = (modeXform.bbMaxX - modeXform.bbMinX) * modeXform.scaleX;
             float ch = (modeXform.bbMaxY - modeXform.bbMinY) * modeXform.scaleY;
             if (cw < 1) cw = 10; if (ch < 1) ch = 10;
-            modeXform.autoFillCols = (int)(MAT_WIDTH_MM[plotter.matSize] / (cw + 2));
+            modeXform.autoFillCols = (int)(MAT_WIDTH_MM[plotter.matSize] / (cw + gap));
             if (modeXform.autoFillCols < 1) modeXform.autoFillCols = 1;
-            int rows = (int)(MAT_HEIGHT_MM[plotter.matSize] / (ch + 2));
+            int rows = (int)(MAT_HEIGHT_MM[plotter.matSize] / (ch + gap));
             if (rows < 1) rows = 1;
             int total = modeXform.autoFillCols * rows;
             if (total > AUTOFILL_MAX_COPIES) total = AUTOFILL_MAX_COPIES;
             modeXform.replayRemaining = total - 1;
-            modeXform.replayOffY = ch + 2.0f;
-            modeXform.autoFillOffX = cw + 2.0f;
+            modeXform.replayOffY = ch + gap;
+            modeXform.autoFillOffX = cw + gap;
             Serial.printf("// auto-fill: %dx%d = %d copies\n",
                           modeXform.autoFillCols, rows, total);
         } else {
