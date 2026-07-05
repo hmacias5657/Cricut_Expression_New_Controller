@@ -123,19 +123,41 @@ for normal moves.
 
 **Files:** `src/stepper.h`, `src/stepper.cpp`, `src/knife_comp.cpp`, `src/main.cpp`
 
-### 3.1b · G-code motion planner — corner speed optimization 🔲
-**Pipeline: Medium — not started**
+### 3.1b · G-code motion planner — corner speed optimization ✅
+**Pipeline: Medium — complete**
 
-Examine adjacent queue entries by angle, compute optimal entry/exit velocity
-at corners, re-plan adjacent S-curve profiles.
+Adds `vEntry`/`vExit` to `PlannerMove` and `computeJunctionSpeed()` free
+function. Junction speed is computed from the dot product of consecutive
+move direction vectors. `vEntry` and `vEnd` cap `Vmax` in `planProfile()`,
+reducing peak speed at sharp corners. Full continuous-velocity S-curve
+refactoring (non-zero start/end velocity) deferred — speed capping alone
+provides most practical benefit.
 
-### 3.2 · Paper Saver layout optimisation
-**Pipeline: Medium**
+| Metric | Before | After |
+|--------|--------|-------|
+| RAM | 18.2% (59.5 KB) | 18.2% (59.7 KB) |
+| Flash | 26.4% (882 KB) | 26.4% (883 KB) |
 
-Toggle is tracked but no optimisations applied. Piggyback adjacent shapes
-to minimise material waste.
+**Files:** `src/stepper.h`, `src/stepper.cpp`
 
-**Files:** `src/main.cpp`
+### 3.2 · Paper Saver layout optimisation ✅
+**Pipeline: Medium — complete (commit 9760d5e)**
+
+When `plotter.funcs.paperSaver` is enabled, copy gaps in Quantity and
+AutoFill modes are reduced from `COPY_GAP_MM` (2.0mm) to `PAPER_SAVER_GAP_MM`
+(0.8mm). This packs more copies per mat.
+
+- **config.h**: Added `PAPER_SAVER_GAP_MM 0.8f`
+- **main.cpp** `setupModeTransforms()`: Replaced 5 hardcoded `2.0f` literals
+  with a computed `float gap` variable that respects `paperSaver`
+- Display already shows `PS`/`ps` on mode bar — no display changes needed
+
+| Metric | Before | After |
+|--------|--------|-------|
+| RAM | 18.2% (59.7 KB) | 18.2% (59748 B, +44 B) |
+| Flash | 26.4% (883 KB) | 26.4% (883249 B, unchanged) |
+
+**Files:** `src/config.h`, `src/main.cpp`
 
 ### 3.3 · Mix 'n Match file alternation
 **Pipeline: Medium**

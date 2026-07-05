@@ -115,6 +115,11 @@ public:
     const ModeXForm& getModeXform() const { return modeXform; }
     void setModeXform(const ModeXForm& value) { modeXform = value; }
 
+    // Public callbacks — accessible from global wrappers during transition
+    void onSolenoid(bool on, float pressure);
+    void onReport();
+    void setupModeTransforms();
+
 private:
     // Global object instances
     StepperControl stepper;
@@ -155,6 +160,9 @@ private:
     float svgPrevX = 0, svgPrevY = 0; // last SVG pen position
     bool svgBbValid = false;        // whether SVG bounding box has been computed
 
+    char gcodePath[64] = "";           // G-code filename generated from SVG
+    float svgBbMinX = 0, svgBbMinY = 0, svgBbMaxX = 0, svgBbMaxY = 0; // SVG bbox
+
     // File playback from PSRAM buffer
     size_t filePlayOffset = 0;   // current read position in psramBuf
     char currentFilePath[80] = "";
@@ -191,8 +199,6 @@ private:
     void onMove(float x, float y, float f);
     void onSetSpeed(float f);
     void onHome();
-    void onSolenoid(bool on, float pressure);
-    void onReport();
     void onDwell(unsigned long ms);
     void onError(const char* msg);
     void onFile(const char* filename);
@@ -208,6 +214,12 @@ private:
     void startCut();
     void playFileFromBuffer();
     void usbError(const char* msg);
-    void setupModeTransforms();
     void applyMoveTransform(float &x, float &y);
+    void buildGcodePath(const char* svgPath, float zoom, char* out, size_t outSize);
+    void svgMoveTo(float x, float y);
+    void svgLineTo(float x, float y);
+    void svgPenUp();
+    void scanBoundingBox();
+    void onMenuPlot(const char* path);
+    void onFwUpdate(const char* path);
 };

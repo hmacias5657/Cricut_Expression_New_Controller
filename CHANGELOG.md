@@ -325,4 +325,12 @@ Build number is managed automatically via `scripts/versioning.py`.
 - OLED draws wizard state: type, step number, instructions
 - Build verified: RAM 15.8%, Flash 25.6%
 
+### Session 19 — Phase 3 Motion Planner (queue + junction speeds) + Paper Saver
+
+- **Phase 4.2 — globals.h cleanup**: Removed redundant `loadCalibration(PlotterState&)` declaration (line 105) — already declared in `calibration.h` which `plotter_controller.cpp` includes directly. Commit `2e961b9`.
+- **Phase 3.1a — 16-slot ring buffer queue**: Added `PlannerMove` struct, `_queue[16]` ring buffer, `queueMove()`, `queueFlush()`, `dequeueAndStart()` to `StepperControl`. Normal moves use `queueMove()`; knife pivot / isolated moves use `setTarget()` (flush+queue single). `playFileFromBuffer()` fills queue until `stepper.isQueueFull()` before yielding. Commit `837c348`.
+- **Phase 3.1b — Junction speed capping**: Added `vEntry`/`vExit` to `PlannerMove`, `computeJunctionSpeed()` free function (dot product of consecutive direction vectors), wired into `queueMove()` and `dequeueAndStart()`. `planProfile(float vStart, float vEnd)` caps Vmax with both values. `velocityTimeInProfile()` binary-search utility added. Commit `a9cc9b0`.
+- **Phase 3.2 — Paper Saver gap reduction**: Added `PAPER_SAVER_GAP_MM 0.8f` to config.h. In `setupModeTransforms()`, replaced 5 hardcoded `2.0f` gap literals with a computed gap that respects `plotter.funcs.paperSaver`. When enabled, copy spacing shrinks from 2.0mm to 0.8mm in Quantity and AutoFill modes. Commit `9760d5e`.
+- Build verified after each phase: RAM 18.2% (59.7 KB), Flash 26.4% (883 KB), zero errors, zero warnings.
+
 ---

@@ -2,11 +2,14 @@
 
 #include "plotter_controller.h"
 #include <cstring>
+#include <ctype.h>
+#include "svg_parser.h"
 #include "globals.h"
 #include "calibration.h"
 #include "pot_reader.h"
 #include "serial_cmd.h"
 #include "knife_comp.h"
+#include "ota_update.h"
 #include <Preferences.h>
 
 PlotterController::PlotterController() {}
@@ -55,23 +58,23 @@ void PlotterController::initialize() {
     }
 
     GCodeParser::Callbacks cb;
-    cb.onMove = [this](float x, float y, float f){ ::onMove(x, y, f); };
-    cb.onSetSpeed = [this](float f){ ::onSetSpeed(f); };
-    cb.onHome = [this](){ ::onHome(); };
-    cb.onSolenoid = [this](bool on, float pressure){ ::onSolenoid(on, pressure); };
-    cb.onReport = [this](){ ::onReport(); };
-    cb.onDwell = [this](unsigned long ms){ ::onDwell(ms); };
-    cb.onFile = [this](const char* filename){ ::onFile(filename); };
+    cb.onMove = [this](float x, float y, float f){ this->onMove(x, y, f); };
+    cb.onSetSpeed = [this](float f){ this->onSetSpeed(f); };
+    cb.onHome = [this](){ this->onHome(); };
+    cb.onSolenoid = [this](bool on, float pressure){ this->onSolenoid(on, pressure); };
+    cb.onReport = [this](){ this->onReport(); };
+    cb.onDwell = [this](unsigned long ms){ this->onDwell(ms); };
+    cb.onFile = [this](const char* filename){ this->onFile(filename); };
     cb.onPause = [this](){ ::state.store(PAUSED); ::beep(BEEP_FREQ, BEEP_SHORT_MS); };
-    cb.onError = [this](const char* msg){ ::onError(msg); };
+    cb.onError = [this](const char* msg){ this->onError(msg); };
     parser.begin(cb);
 
     {
         HPGLParser::Callbacks hcb;
-        hcb.onMove = [this](float x, float y, float f){ ::onMove(x, y, f); };
-        hcb.onSolenoid = [this](bool on, float pressure){ ::onSolenoid(on, pressure); };
-        hcb.onReport = [this](){ ::onReport(); };
-        hcb.onError = [this](const char* msg){ ::onError(msg); };
+        hcb.onMove = [this](float x, float y, float f){ this->onMove(x, y, f); };
+        hcb.onSolenoid = [this](bool on, float pressure){ this->onSolenoid(on, pressure); };
+        hcb.onReport = [this](){ this->onReport(); };
+        hcb.onError = [this](const char* msg){ this->onError(msg); };
         hpgl.begin(hcb);
         Serial.println("HPGL ready");
     }
@@ -124,8 +127,8 @@ void PlotterController::initialize() {
 #endif
 
     menu.begin();
-    menu.setPlotCb(onMenuPlot);
-    menu.setFwUpdateCb(onFwUpdate);
+    menu.setPlotCb([this](const char* path){ this->onMenuPlot(path); });
+    menu.setFwUpdateCb([this](const char* path){ this->onFwUpdate(path); });
     menu.setUSBDrive(&usbDrive);
 
     // Quadrature encoder for zoom
@@ -265,7 +268,7 @@ void PlotterController::run() {
                         ok = usbDrive.loadFile(currentFilePath, psramBuf);
                     }
                     if (ok) {
-                        ::onSolenoid(false, 0);
+                        this->onSolenoid(false, 0);
                         float copyOffX = 0, copyOffY = modeXform.replayOffY;
                         if (plotter.mode == MODE_AUTOFILL && modeXform.autoFillCols > 1) {
                             modeXform.autoFillCol++;
@@ -314,7 +317,7 @@ void PlotterController::run() {
             if (modeXform.replayRemaining > 0 && currentFilePath[0]) {
                 bool ok = usbDrive.isReady() ? usbDrive.loadFile(currentFilePath, psramBuf) : false;
                 if (ok) {
-                    ::onSolenoid(false, 0);
+                    this->onSolenoid(false, 0);
                     float offY = modeXform.replayOffY;
                     float ty = constrain(stepper.currentY() + offY, 0, Y_MAX_MM);
                     stepper.setTarget(0, ty, DEFAULT_FEED * 2);
@@ -340,3 +343,442 @@ void PlotterController::setCurrentFilePath(const char* path) {
 }
 
 void PlotterController::setupCallbacks() {}
+
+// ─── G-code callback implementations ────────────────────────
+
+void PlotterController::onMove(float x, float y, float f) {
+    if (!stepper.isHomed()) {
+        Serial.println("error: not homed");
+        return;
+    }
+    applyMoveTransform(x, y);
+    x = constrain(x, 0, X_MAX_MM);
+    y = constrain(y, 0, Y_MAX_MM);
+    bool penDown = solenoidOn;
+    knifeMove(x, y, f, penDown);
+    if (!knifeHasPendingMove()) {
+        state = RUNNING;
+    } else {
+        state = KNIFE_PIVOT;
+    }
+    display.setPosition(x, y);
+}
+
+void PlotterController::onSetSpeed(float f) {
+}
+
+void PlotterController::onHome() {
+    state = HOMING;
+    stepper.homeX();
+    state = IDLE;
+    display.setPosition(X_MAX_MM, 0);
+    Serial.println("ok");
+}
+
+void PlotterController::onSolenoid(bool on, float pressure) {
+    solenoidOn = on;
+    if (pressure >= 0) {
+        gcodePressure = constrain((int)pressure, 0, 100);
+    }
+    int pct = (gcodePressure >= 0) ? gcodePressure : potPressure;
+    pct = constrain(pct, 0, 100);
+    int duty = on ? map(pct, 0, 100, 0, 255) : 0;
+    ledcWrite(SOLENOID_PWM_CH, duty);
+    display.setPressure(pct);
+    Serial.printf("// solenoid %s  pressure:%d%%  duty:%d\n", on ? "DOWN" : "UP", pct, duty);
+}
+
+void PlotterController::onReport() {
+    int pct = (gcodePressure >= 0) ? gcodePressure : potPressure;
+    Serial.printf("X:%.2f Y:%.2f P:%d%% State:%d\n", stepper.currentX(), stepper.currentY(), pct, (int)state.load());
+    char buf[96];
+    snprintf(buf, sizeof(buf), "<X%.2f Y%.2f P:%d%%>", stepper.currentX(), stepper.currentY(), pct);
+    wifiServer.broadcast(buf);
+}
+
+void PlotterController::onDwell(unsigned long ms) {
+    dwellUntil = millis() + ms;
+    state = DWELL;
+}
+
+void PlotterController::onError(const char* msg) {
+    Serial.printf("error: %s\n", msg);
+}
+
+void PlotterController::onFile(const char* filename) {
+    ::knifeCompReset();
+    strncpy(currentFilePath, filename, sizeof(currentFilePath) - 1);
+
+    if (usbDrive.isReady()) {
+        if (usbDrive.loadFile(filename, psramBuf)) {
+            filePlayOffset = 0;
+            state = PLAYING_SD;
+            Serial.printf("// playing %s from USB (%u bytes)\n", filename, psramBuf.size());
+            return;
+        }
+    }
+
+    if (psramBuf.isReady() && psramBuf.size() > 0) {
+        filePlayOffset = 0;
+        state = PLAYING_SD;
+        Serial.printf("// playing from PSRAM buffer (%u bytes)\n", psramBuf.size());
+        return;
+    }
+
+    Serial.printf("error: cannot open %s\n", filename);
+}
+
+// ─── Menu callback implementations ───────────────────────
+
+void PlotterController::onMenuPlot(const char* path) {
+    strncpy(currentFilePath, path, sizeof(currentFilePath) - 1);
+    const char* ext = strrchr(path, '.');
+    if (ext && (strcasecmp(ext, ".svg") == 0)) {
+        plotSVG(path);
+    } else {
+        onFile(path);
+    }
+}
+
+void PlotterController::onFwUpdate(const char* path) {
+    menuActive = false;
+    display.showMenu(false);
+    ::performFirmwareUpdate(path, usbDrive, display);
+    menuActive = true;
+    display.showMenu(true);
+    menu.begin();
+}
+
+// ─── Mode transform implementations ─────────────────────
+
+void PlotterController::applyMoveTransform(float &x, float &y) {
+    // 1. Flip (mirror X)
+    if (plotter.funcs.flip) {
+        x = X_MAX_MM - x;
+    }
+
+    // 2. Portrait (90° CW rotation around origin)
+    if (plotter.mode == MODE_PORTRAIT) {
+        float tmp = x;
+        x = y;
+        y = X_MAX_MM - tmp;
+    }
+
+    // 3. Fit to Page / Fit to Length scaling
+    if (plotter.mode == MODE_FITPAGE || plotter.mode == MODE_FITLENGTH) {
+        x *= modeXform.scaleX;
+        y *= modeXform.scaleY;
+    }
+
+    // 4. Size dial scaling
+    float sizeScale = plotter.sizeInches * 25.4f / 25.4f;
+    x *= sizeScale;
+    y *= sizeScale;
+
+    // 5. Center Point offset
+    if (plotter.funcs.centerPoint) {
+        x += modeXform.centerOffX;
+        y += modeXform.centerOffY;
+    }
+}
+
+void PlotterController::scanBoundingBox() {
+    bool isHPGL = false;
+    size_t end = psramBuf.size();
+    size_t off = 0;
+    char line[GCODE_LINE_MAX];
+    
+    while (off < end && off < 200) {
+        int i = 0;
+        while (off < end && i < GCODE_LINE_MAX - 1) {
+            char c = (char)psramBuf.at(off++);
+            if (c == '\n') break;
+            if (c == '\r') continue;
+            line[i++] = c;
+        }
+        line[i] = '\0';
+        const char* p = line;
+        while (*p == ' ') p++;
+        if (strlen(p) >= 2 && isalpha(p[0]) && isalpha(p[1])) {
+            isHPGL = true;
+            break;
+        }
+    }
+    
+    if (isHPGL) {
+        HPGLParser::HPGLBBox hb = hpgl.hpglScanBBox(psramBuf.buffer(), psramBuf.size());
+        if (hb.valid) {
+            modeXform.bbMinX = hb.minX;
+            modeXform.bbMaxX = hb.maxX;
+            modeXform.bbMinY = hb.minY;
+            modeXform.bbMaxY = hb.maxY;
+            modeXform.bbValid = true;
+            Serial.printf("// HPGL bbox: %.1f-%.1f X  %.1f-%.1f Y\n",
+                          modeXform.bbMinX, modeXform.bbMaxX,
+                          modeXform.bbMinY, modeXform.bbMaxY);
+            return;
+        }
+    }
+    
+    modeXform.bbMinX = 1e10f; modeXform.bbMinY = 1e10f;
+    modeXform.bbMaxX = -1e10f; modeXform.bbMaxY = -1e10f;
+    size_t file_end = psramBuf.size();
+    size_t file_off = 0;
+    while (file_off < file_end) {
+        int i = 0;
+        while (file_off < file_end && i < GCODE_LINE_MAX - 1) {
+            char c = (char)psramBuf.at(file_off++);
+            if (c == '\n') break;
+            if (c == '\r') continue;
+            line[i++] = c;
+        }
+        line[i] = '\0';
+        const char* p = line;
+        while (*p == ' ') p++;
+        if (p[0] != 'G' || (p[1] != '0' && p[1] != '1')) continue;
+        float x = 0, y = 0;
+        while (*p) {
+            if ((*p == 'X' || *p == 'x')) { x = strtof(p + 1, (char**)&p); }
+            else if ((*p == 'Y' || *p == 'y')) { y = strtof(p + 1, (char**)&p); }
+            else { p++; }
+        }
+        if (x < modeXform.bbMinX) modeXform.bbMinX = x;
+        if (x > modeXform.bbMaxX) modeXform.bbMaxX = x;
+        if (y < modeXform.bbMinY) modeXform.bbMinY = y;
+        if (y > modeXform.bbMaxY) modeXform.bbMaxY = y;
+    }
+    modeXform.bbValid = (modeXform.bbMaxX >= modeXform.bbMinX &&
+                         modeXform.bbMaxY >= modeXform.bbMinY);
+    Serial.printf("// bbox: %.1f-%.1f X  %.1f-%.1f Y\n",
+                  modeXform.bbMinX, modeXform.bbMaxX,
+                  modeXform.bbMinY, modeXform.bbMaxY);
+}
+
+void PlotterController::setupModeTransforms() {
+    modeXform.scaleX = modeXform.scaleY = 1.0f;
+    modeXform.centerOffX = modeXform.centerOffY = 0;
+
+    bool needBBox = (plotter.mode == MODE_FITPAGE ||
+                     plotter.mode == MODE_FITLENGTH ||
+                     plotter.funcs.centerPoint);
+    if (needBBox) scanBoundingBox();
+
+    if (plotter.mode == MODE_FITPAGE && modeXform.bbValid) {
+        float dw = modeXform.bbMaxX - modeXform.bbMinX;
+        float dh = modeXform.bbMaxY - modeXform.bbMinY;
+        if (dw > 0 && dh > 0) {
+            float sx = MAT_WIDTH_MM[plotter.matSize] / dw;
+            float sy = MAT_HEIGHT_MM[plotter.matSize] / dh;
+            float s = (sx < sy) ? sx : sy;
+            modeXform.scaleX = modeXform.scaleY = s;
+            Serial.printf("// fit-to-page scale: %.3f\n", s);
+        }
+    }
+
+    if (plotter.mode == MODE_FITLENGTH && modeXform.bbValid) {
+        float dw = modeXform.bbMaxX - modeXform.bbMinX;
+        float dh = modeXform.bbMaxY - modeXform.bbMinY;
+        float matW = MAT_WIDTH_MM[plotter.matSize];
+        float matH = MAT_HEIGHT_MM[plotter.matSize];
+        float matLen = (matW > matH) ? matW : matH;
+        float designLen = (dw > dh) ? dw : dh;
+        if (designLen > 0) {
+            float s = matLen / designLen;
+            modeXform.scaleX = modeXform.scaleY = s;
+            Serial.printf("// fit-to-length scale: %.3f\n", s);
+        }
+    }
+
+    if (plotter.funcs.centerPoint && modeXform.bbValid) {
+        float cx = (modeXform.bbMinX + modeXform.bbMaxX) / 2.0f;
+        float cy = (modeXform.bbMinY + modeXform.bbMaxY) / 2.0f;
+        modeXform.centerOffX = plotter.bladeX - cx * modeXform.scaleX;
+        modeXform.centerOffY = plotter.bladeY - cy * modeXform.scaleY;
+        Serial.printf("// center offset: %.1f, %.1f\n",
+                      modeXform.centerOffX, modeXform.centerOffY);
+    }
+
+    if (plotter.mode == MODE_QUANTITY && plotter.quantityCopies > 1) {
+        float gap = plotter.funcs.paperSaver ? PAPER_SAVER_GAP_MM : COPY_GAP_MM;
+        modeXform.replayRemaining = plotter.quantityCopies - 1;
+        if (modeXform.bbValid) {
+            float h = (modeXform.bbMaxY - modeXform.bbMinY) * modeXform.scaleY;
+            modeXform.replayOffY = h + gap;
+        } else {
+            modeXform.replayOffY = 10.0f;
+        }
+        Serial.printf("// quantity: %d copies, Y-offset %.1f\n",
+                      plotter.quantityCopies, modeXform.replayOffY);
+    }
+
+    if (plotter.mode == MODE_AUTOFILL) {
+        float gap = plotter.funcs.paperSaver ? PAPER_SAVER_GAP_MM : COPY_GAP_MM;
+        modeXform.replayRemaining = AUTOFILL_MAX_COPIES;
+        modeXform.autoFillCol = 0;
+        modeXform.autoFillRow = 0;
+        if (modeXform.bbValid) {
+            float cw = (modeXform.bbMaxX - modeXform.bbMinX) * modeXform.scaleX;
+            float ch = (modeXform.bbMaxY - modeXform.bbMinY) * modeXform.scaleY;
+            if (cw < 1) cw = 10; if (ch < 1) ch = 10;
+            modeXform.autoFillCols = (int)(MAT_WIDTH_MM[plotter.matSize] / (cw + gap));
+            if (modeXform.autoFillCols < 1) modeXform.autoFillCols = 1;
+            int rows = (int)(MAT_HEIGHT_MM[plotter.matSize] / (ch + gap));
+            if (rows < 1) rows = 1;
+            int total = modeXform.autoFillCols * rows;
+            if (total > AUTOFILL_MAX_COPIES) total = AUTOFILL_MAX_COPIES;
+            modeXform.replayRemaining = total - 1;
+            modeXform.replayOffY = ch + gap;
+            modeXform.autoFillOffX = cw + gap;
+            Serial.printf("// auto-fill: %dx%d = %d copies\n",
+                          modeXform.autoFillCols, rows, total);
+        } else {
+            modeXform.replayOffY = 10.0f;
+            modeXform.autoFillOffX = 10.0f;
+            modeXform.autoFillCols = 1;
+        }
+    }
+}
+
+// ─── SVG callback implementations ────────────────────────
+
+void PlotterController::svgMoveTo(float x, float y) {
+    svgPrevX = x; svgPrevY = y;
+    if (x < svgBbMinX) svgBbMinX = x;
+    if (x > svgBbMaxX) svgBbMaxX = x;
+    if (y < svgBbMinY) svgBbMinY = y;
+    if (y > svgBbMaxY) svgBbMaxY = y;
+    svgBbValid = true;
+    char line[64];
+    int n = snprintf(line, sizeof(line), "G0 X%.3f Y%.3f\n", x, y);
+    psramBuf.write((uint8_t*)line, n);
+}
+
+void PlotterController::svgLineTo(float x, float y) {
+    svgPrevX = x; svgPrevY = y;
+    if (x < svgBbMinX) svgBbMinX = x;
+    if (x > svgBbMaxX) svgBbMaxX = x;
+    if (y < svgBbMinY) svgBbMinY = y;
+    if (y > svgBbMaxY) svgBbMaxY = y;
+    svgBbValid = true;
+    char line[64];
+    int n = snprintf(line, sizeof(line), "G1 X%.3f Y%.3f F%.0f\n", x, y, (float)currentFeed);
+    psramBuf.write((uint8_t*)line, n);
+}
+
+void PlotterController::svgPenUp() {
+    psramBuf.write((uint8_t*)"M5\n", 3);
+}
+
+void PlotterController::buildGcodePath(const char* svgPath, float zoom, char* out, size_t outSize) {
+    const char* slash = strrchr(svgPath, '/');
+    const char* base = slash ? slash + 1 : svgPath;
+    char baseName[9];
+    int bi = 0;
+    while (*base && *base != '.' && bi < 8)
+        baseName[bi++] = toupper((unsigned char)*base++);
+    while (bi < 8) baseName[bi++] = ' ';
+    baseName[8] = '\0';
+    while (bi > 0 && baseName[bi - 1] == ' ') bi--;
+    baseName[bi] = '\0';
+
+    int passes = (plotter.funcs.multiCut > 0) ? (plotter.funcs.multiCut + 1) : 1;
+    if (passes > 1) {
+        int zoomCode = (int)(zoom * 10.0f + 0.5f);
+        if (zoomCode > 99) zoomCode = 99;
+        if (zoomCode < 0) zoomCode = 0;
+        int maxBase = 5;
+        if (bi > maxBase) bi = maxBase;
+        baseName[bi] = '\0';
+        snprintf(out, outSize, "/GCODE/%.5sM%02d.GCO", baseName, zoomCode);
+    } else {
+        snprintf(out, outSize, "/GCODE/%.8s.GCO", baseName);
+    }
+}
+
+void PlotterController::plotSVG(const char* path) {
+    bool loaded = false;
+    if (usbDrive.isReady()) {
+        loaded = usbDrive.loadFile(path, psramBuf);
+    }
+    if (!loaded && psramBuf.isReady() && psramBuf.size() > 0) {
+        loaded = true;
+    }
+    if (!loaded) {
+        Serial.printf("error: cannot open %s\n", path);
+        return;
+    }
+
+    size_t len = psramBuf.size();
+    if (len > SVG_MAX_FILE_SIZE) {
+        Serial.printf("error: SVG too large (%zu)\n", len);
+        psramBuf.clear();
+        return;
+    }
+
+    char* svgSrc = (char*)ps_malloc(len + 1);
+    if (!svgSrc) {
+        Serial.println("error: out of memory for SVG copy");
+        psramBuf.clear();
+        return;
+    }
+    memcpy(svgSrc, psramBuf.buffer(), len);
+    svgSrc[len] = '\0';
+
+    psramBuf.clear();
+    psramBuf.begin();
+
+    svgPlotting = true;
+    svgBbMinX = svgBbMinY = 1e10f;
+    svgBbMaxX = svgBbMaxY = -1e10f;
+    svgBbValid = false;
+    if (!stepper.isHomed()) {
+        stepper.homeX();
+        display.setPosition(X_MAX_MM, 0);
+    }
+
+    SVGParser svg;
+    svg.setZoom(currentZoom);
+    SVGParser::Callbacks cb;
+    cb.onMoveTo = [this](float x, float y){ this->svgMoveTo(x, y); };
+    cb.onLineTo = [this](float x, float y){ this->svgLineTo(x, y); };
+    cb.onPenUp = [this](){ this->svgPenUp(); };
+
+    bool parseOk = svg.parse(svgSrc, len, cb);
+    free(svgSrc);
+
+    if (!parseOk) {
+        Serial.println("error: no paths found in SVG");
+        psramBuf.clear();
+        svgPlotting = false;
+        return;
+    }
+
+    Serial.printf("// SVG: %d paths -> %u bytes G-code\n",
+                  svg.info().pathCount, psramBuf.size());
+
+    int passes = (plotter.funcs.multiCut > 0) ? (plotter.funcs.multiCut + 1) : 1;
+    if (passes > 1 && usbDrive.isReady()) {
+        buildGcodePath(path, currentZoom, gcodePath, sizeof(gcodePath));
+        usbDrive.makeDir("/GCODE");
+        if (!usbDrive.exists(gcodePath)) {
+            if (usbDrive.writeFile(gcodePath, (const uint8_t*)psramBuf.buffer(), psramBuf.size())) {
+                Serial.printf("// saved G-code to %s\n", gcodePath);
+            } else {
+                Serial.println("error: failed to save G-code to USB");
+                gcodePath[0] = '\0';
+            }
+        } else {
+            Serial.printf("// reusing existing %s\n", gcodePath);
+        }
+        if (gcodePath[0]) {
+            strncpy(currentFilePath, gcodePath, sizeof(currentFilePath) - 1);
+        }
+    } else {
+        strncpy(currentFilePath, path, sizeof(currentFilePath) - 1);
+        gcodePath[0] = '\0';
+    }
+
+    filePlayOffset = 0;
+    state = PLAYING_SD;
+    svgPlotting = false;
+}

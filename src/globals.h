@@ -78,24 +78,7 @@ extern int shiftMode;
 // Mode/Function Transform State
 extern ModeXForm modeXform;
 
-// SVG plotting globals
-extern bool svgPlotting;
-extern float svgPrevX, svgPrevY;
-extern char gcodePath[64];
-extern float svgBbMinX, svgBbMinY, svgBbMaxX, svgBbMaxY;
-extern bool svgBbValid;
-
-// Parser function declarations for access from Controller
-void onMove(float x, float y, float f);
-void onSetSpeed(float f);
-void onHome();
-void onSolenoid(bool on, float pressure);
 void onReport();
-void onDwell(unsigned long ms);
-void onError(const char* msg);
-void onFile(const char* filename);
-void onMenuPlot(const char* path);
-void onFwUpdate(const char* path);
 
 // Module function declarations for access from Controller
 void handleButtons();

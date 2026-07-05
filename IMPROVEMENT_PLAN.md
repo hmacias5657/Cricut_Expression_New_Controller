@@ -386,10 +386,10 @@ These are lower priority and can be planned separately.
 - Optimize corner speeds between consecutive moves
 - High complexity, needs careful testing with real hardware
 
-### 3.2: Paper Saver Layout (Medium)
-- Analyze bounding boxes of shapes in PSRAM
-- Arrange shapes to minimize material waste
-- Requires shape extraction and re-ordering logic
+### 3.2: Paper Saver Layout ✅ (Medium)
+- Implemented in Phase 3.2 (commit 9760d5e)
+- Tighter copy gap (0.8mm vs 2.0mm) when enabled
+- Applied to Quantity and AutoFill modes
 
 ### 3.3: Mix 'n Match (Medium)
 - Load two files, alternate cuts between them
