@@ -80,12 +80,12 @@ Extract remaining modules into separate `.h/.cpp` files:
 
 | # | Task | Target File | Status |
 |---|------|-------------|--------|
-| 1 | pot_reader extraction | `src/pot_reader.cpp/h` | ⏳ In Progress |
+| 1 | pot_reader extraction | `src/pot_reader.cpp/h` | ✅ Done (build verified) |
 | 2 | calibration extraction | `src/calibration.cpp/h` | ✅ Done |
 | 3 | serial_cmd extraction | `src/serial_cmd.cpp/h` | ⏳ Pending |
-| 4 | ota_update extraction | `src/ota_update.cpp/h` | ✅ Done |
+| 4 | ota_update extraction | `src/ota_update.cpp/h` | ✅ Done (build verified) |
 
-Next: clean up `globals.h` extern bridge after module extraction completes.
+Next: **[deferred]** global cleanup of `globals.h` extern bridge once all Phase 1 modules are extracted.
 
 ---
 

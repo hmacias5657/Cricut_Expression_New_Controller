@@ -5,6 +5,7 @@
 #include "globals.h"
 #include "calibration.h"
 #include "pot_reader.h"
+#include "serial_cmd.h"
 #include "knife_comp.h"
 #include <Preferences.h>
 

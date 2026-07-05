@@ -96,10 +96,8 @@ void onError(const char* msg);
 void onFile(const char* filename);
 void onMenuPlot(const char* path);
 void onFwUpdate(const char* path);
-void onWiFiCmd(const char* cmd, size_t len);
 
-// Module function declarations for access from Controller  
-void handleSerial();
+// Module function declarations for access from Controller
 void handleButtons();
 void handleKeyboard();
 void updateBeep();
@@ -107,4 +105,5 @@ void pollUSB();
 void loadCalibration(PlotterState& plotter);
 void motionTask(void* param);
 void beep(int freq, int duration);
+void usbError(const char* msg);
 void playFileFromBuffer();
