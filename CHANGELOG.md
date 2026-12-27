@@ -373,4 +373,19 @@ Build number is managed automatically via `scripts/versioning.py`.
 - RAM: 16.2%, Flash: 26.4% (unchanged from Phase 4b)
 - Zero warnings, zero errors
 
+## [Unreleased]
+
+### Added
+- `Upgrade_Plan.md`: analysis of the old pin map, new ESP32-S3-N16R8 pin map, required measurements and firmware to-do list
+- `Hardware/`: KiCad 10 schematic rev 0.1, project library, PDF and BOM. Connector pinouts for the original machine are provisional
+- Dual ESP32 board footprint for 25.40 mm and 22.86 mm row spacing
+
+### Changed
+- `README.md` and `USER_MANUAL.md` now describe the new hardware: N16R8 board, 0.9° motors, original SSD1325 display, new GPIO wiring
+- `.gitignore`: KiCad local settings and lock files
+
+### Known Issues
+- Firmware not updated yet: `src/config.h` still has the old pin map, which cannot work on an ESP32-S3
+- See "Pending Firmware Changes" in `README.md`
+
 ---

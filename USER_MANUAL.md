@@ -6,9 +6,14 @@ This firmware replaces the original control board with an ESP32-S3,
 adding USB flash drive support, SVG parsing, Wi-Fi control, and a quad-encoder zoom
 while retaining the original membrane keyboard and OLED display.
 
-**Hardware**: ESP32-S3-DevKitC-1U-N8R8 (8 MB PSRAM), TMC2209 stepper drivers,
-SSD1322 128×64 OLED, Plotter keyboard, quadrature encoder (GPIO 18/23),
-speed pot (GPIO 5), pressure pot (GPIO 35), endstop (GPIO 34).
+**Hardware**: ESP32-S3-N16R8 board (16 MB flash, 8 MB PSRAM), 0.9° NEMA 17 motors with
+TMC2209 driver modules, original 128×64 OLED (SSD1325, to be confirmed) and original
+keyboard. Size encoder on GPIO 18/8, speed dial on GPIO 2, pressure dial on GPIO 1,
+endstop on GPIO 17. See the schematic in `Hardware/` and the wiring table in `README.md`.
+
+> **Not ready to run yet.** The GPIO numbers in this manual follow the new schematic, but the
+> firmware still has the old pin map and display driver. See "Pending Firmware Changes" in
+> `README.md`. Nothing has been tested on hardware.
 
 ---
 
@@ -218,7 +223,7 @@ build number auto-increments on every successful compilation via
 |-----------|---------|-------------|
 | `X_MAX_MM` | 304.8 | Maximum X travel (mm) — Cricut Expression 12″ gantry |
 | `Y_MAX_MM` | 609.6 | Maximum Y travel (mm) — Cricut Expression 24″ travel |
-| `STEP_PER_MM` | 80.0 | Steps per mm (belt×pulley×microstepping) |
+| `STEP_PER_MM` | 80.0 | Steps per mm. Must change to about 126 for the 0.9° motors (see §4.3) |
 | `MAX_FEEDRATE` | 3000.0 | Maximum feed rate (mm/min) |
 | `ACCELERATION` | 800.0 | Acceleration (mm/s²) |
 | `DEFAULT_FEED` | 1000.0 | Default cutting feed (mm/min) |
@@ -266,6 +271,14 @@ Example for 0.9° motors (400 steps/rev), 1/16 microstepping, 2 mm belt pitch,
 (400 × 16) / (2 × 20) = 160 steps/mm
 ```
 
+For this machine the estimate is about **126 steps/mm**: 0.9° motors at 1/16 microstepping,
+assuming the original pulleys and gearing. It comes from the original firmware's 400 steps/inch,
+so confirm it by cutting or drawing a known length:
+
+```
+new STEP_PER_MM = current STEP_PER_MM × commanded length / measured length
+```
+
 After editing `config.h`, rebuild and flash:
 
 ```bash
@@ -291,7 +304,7 @@ When power is applied, the firmware runs the following sequence in `setup()`:
 - Configures ENDSTOP as `INPUT_PULLUP`
 - Configures button pins (if keyboard disabled)
 - Configures solenoid PWM on LEDC channel 0 (5 kHz, 8-bit)
-- Configures SPEED_PIN (GPIO 5) as input
+- Configures SPEED_PIN (GPIO 2) as input
 - Initialises stepper motor pins
 
 ### 5.3 PSRAM Buffer
@@ -340,7 +353,7 @@ When power is applied, the firmware runs the following sequence in `setup()`:
 
 ### 5.10 Quadrature Encoder
 
-- Configures ENC_A (GPIO 18) and ENC_B (GPIO 23) as `INPUT_PULLUP`
+- Configures ENC_A (GPIO 18) and ENC_B (GPIO 8) as `INPUT_PULLUP`
 - Reads initial encoder state for transition tracking
 
 ### 5.11 Wi-Fi Access Point

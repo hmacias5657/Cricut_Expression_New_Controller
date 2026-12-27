@@ -5,7 +5,7 @@ stepper motors with TMC2209 drivers and S-curve jerk-limited motion, controls so
 pressure via MOSFET PWM, accepts G-code/HPGL/SVG over USB serial, USB flash drive, or
 Wi-Fi upload, hosts a Wi-Fi WebSocket control interface, and emulates the original
 machine UI on a 128×64 OLED display with the original membrane keyboard.
-**Beware, Not tested with hardware yet**
+**Beware: not tested with hardware yet.** The firmware pin map does not match the new schematic yet; see [Hardware](#hardware).
 
 ## Features
 
@@ -32,7 +32,7 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
 - **Multi-cut auto-replay**: reopens and replays the file for each pass
 - **Size dial**: defaults to 1.0″ on startup (input source: quadrature encoder)
 - **WiFi credentials editor**: SSID/Password editable from Settings menu via Plotter keyboard text entry, saved to NVS, applied live
-- **STOP button**: Dedicated GPIO pin for emergency stop (requires physical wiring)
+- **STOP button**: Dedicated GPIO pin, read by firmware (not a hardware emergency stop)
 
 ### Motion & Control
 - **G-code**: G0/G1, G2/G3 (arcs with I,J,R), G4 (dwell), G28 (home), G90/G91,
@@ -61,8 +61,8 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
 - **Mode transforms**: Portrait (90° rotation), Flip (mirror X), Fit to Page/Length
   (scale from bounding box), Center Point (offset to blade position), Quantity (stack),
   Auto Fill (tile grid), Line Return (X → 0 after file). All applied in `onMove()`.
-- **Speed control**: potentiometer (GPIO 5) with 5-detent snap → feed rate 500–3000 mm/min
-- **Pressure control**: potentiometer (GPIO 35) with 5-detent snap → solenoid PWM via MOSFET
+- **Speed control**: potentiometer with 5-detent snap → feed rate 500–3000 mm/min
+- **Pressure control**: potentiometer with 5-detent snap → solenoid PWM via MOSFET
   (5 kHz, 8-bit, LEDC). Priority: G-code S-value > potentiometer.
 - **Non-blocking**: All beeps, button debouncing, and post-cut continuations use
   timestamp-based state machines — no `delay()` or `while(state==RUNNING)`busy-waits.
@@ -87,56 +87,72 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
   dialog → OTA flash to the inactive partition with OLED progress bar → automatic
   reboot. Streaming reads avoid PSRAM buffering. Validation via `Update.end()`.
 
+## Hardware
+
+| Part | Used |
+|------|------|
+| Controller | ESP32-S3-N16R8 development board (16 MB flash, 8 MB octal PSRAM) |
+| Motors | 0.9° NEMA 17, X and Y |
+| Drivers | TMC2209 plug-in modules, 1/16 microstepping |
+| Display | Original Cricut Expression OLED: UG-2864ASYDT01, 128×64, SSD1325, 4-wire SPI (to be confirmed) |
+| Keyboard | Original Cricut Expression membrane keyboard |
+| Supply | Original adapter, nominally 18 V (to be confirmed) |
+
+The schematic, PDF and parts list are in [`Hardware/`](Hardware/). Design reasons, open measurements and the firmware
+to-do list are in [`Upgrade_Plan.md`](Upgrade_Plan.md).
+
+> **Firmware not updated yet.** The tables below describe the new schematic. `src/config.h` still has the old pin map,
+> which cannot work on an ESP32-S3 (11 of its GPIOs do not exist or are used by flash/PSRAM). Do not run the current
+> firmware on this hardware until the pin map is updated.
+
 ## Wiring
 
-| Component        | GPIO | Notes                              |
-|------------------|------|------------------------------------|
-| X STEP           | 12   |                                    |
-| X DIR            | 13   |                                    |
-| Y STEP           | 14   |                                    |
-| Y DIR            | 27   |                                    |
-| Enable (drivers) | 26   | Active low, both drivers           |
-| Endstop          | 34   |                                    |
-| Solenoid PWM     | 32   | LEDC channel 0, 5 kHz, 8-bit      |
-| Pot (pressure)   | 35   | 10 kΩ, ADC, 5 detent positions    |
-| Pot (speed)      | 5    | 10 kΩ, ADC, 5 detent positions    |
-| STOP Button      | 37   | Dedicated GPIO for emergency stop (physical wiring required) |
-| Buzzer           | —    | Set BUZZER_PIN in config.h         |
-| OLED CS          | 15   |                                    |
-| OLED DC          | 2    |                                    |
-| OLED RST         | 4    | Shares KBD_ROW4 (saved/restored)   |
-| OLED MOSI        | 16   |                                    |
-| OLED SCK         | 17   |                                    |
-| USB D+           | 20   | USB OTG (fixed, internal PHY)      |
-| USB D−           | 19   | USB OTG (fixed, internal PHY)      |
-| ENC A            | 18   | Quadrature encoder channel A       |
-| ENC B            | 23   | Quadrature encoder channel B       |
+| Signal | GPIO | Notes |
+|--------|------|-------|
+| X STEP / X DIR | 4 / 5 | |
+| Y STEP / Y DIR | 6 / 7 | |
+| Driver enable | 15 | Active low, both drivers, pull-up keeps motors off at boot |
+| Endstop | 17 | Switch to GND, pull-up and RC filter |
+| Solenoid PWM | 16 | Gate driver + IRLZ44N |
+| Pressure dial | 1 | ADC1, dial supplied from 3.3 V |
+| Speed dial | 2 | ADC1, dial supplied from 3.3 V |
+| Size encoder A / B | 18 / 8 | Through 74HC4050 |
+| OLED SCK / MOSI | 12 / 11 | Through 74AHCT541 |
+| OLED CS / DC / RESET | 10 / 9 / 13 | Through 74AHCT541 |
+| Keyboard CLK / DATA | 14 / 21 | Through 74AHCT541 |
+| Keyboard LED enable | 48 | Through 74AHCT541, active low |
+| Keyboard ROW 0–3 | 39, 40, 41, 42 | Through 74HC4050 |
+| Keyboard ROW 4 | 47 | Through 74HC4050 |
+| STOP key | 38 | Through 74HC4050; read by firmware, not a hardware emergency stop |
+| Buzzer | 46 | Boot-strap pin, held low at reset |
+| USB D− / D+ | 19 / 20 | Fixed, USB drive port |
+| UART TX / RX | 43 / 44 | Programming and serial console |
+| Spare | 3 | Boot-strap pin |
 
-### I2C IO Expander (optional)
+No signal shares a pin. Leave GPIO 0 and 45 (boot-strap) and 35–37 (octal PSRAM) unconnected.
 
-If more GPIOs are needed, an MCP23017 (or compatible) can be added via I2C. Set
-`I2C_IO_EXPANDER_ENABLE 1` in `config.h` and wire SDA/SCL to the configured pins.
+### Original-machine connectors (provisional)
 
-### Plotter Keyboard
+These pinouts come from the FreeExpression project and must be confirmed on the machine before connecting anything.
 
-The original membrane keyboard uses a shift-register matrix
-(24 columns × 5 rows). The 14-pin ribbon cable connects as follows:
+| Pin | Display (J3) | Keyboard (J4) |
+|-----|--------------|---------------|
+| 1 | GND | GND |
+| 2 | Supply: leave jumper JP2 open until its voltage is confirmed | +5 V |
+| 3 | MOSI | STOP |
+| 4 | SCK | ROW 4 |
+| 5 | D/C | ROW 3 |
+| 6 | – | ROW 2 |
+| 7 | – | ROW 0 |
+| 8 | RESET | LED enable |
+| 9 | CS | ROW 1 |
+| 10 | – (leave open) | CLK |
+| 11 | | DATA |
+| 12 | | Test output, not used |
+| 13–14 | | – |
 
-| KBD Pin | GPIO | Notes                          |
-|---------|------|--------------------------------|
-| CLK     | 33   | Shift register clock           |
-| DATA    | 25   | Shift register data            |
-| ROW 0   | 36   | ADC1 input-only, top row       |
-| ROW 1   | 39   | ADC1 input-only                |
-| ROW 2   | 22   | Shares BTN_SELECT              |
-| ROW 3   | 21   | Shares BTN_BACK                |
-| ROW 4   | 4    | Shares OLED_RST (saved/restored)|
-| STOP    | —    | Set KBD_STOP in config.h       |
-| LED EN  | —    | Key backlight enable (optional)|
-
-Set `KBD_ENABLE 0` in `config.h` to disable the keyboard and recover the button
-GPIOs. The keyboard supports all original machine keys — see
-`include/plotter_ui.h` for the complete key map.
+The keyboard is a shift-register matrix (24 columns × 5 rows). It runs at 5 V, so its outputs must never be wired
+straight to the ESP32. See `src/keyboard.h` for the key map. `KBD_ENABLE 0` in `config.h` disables it.
 
 ## Quick Start
 
@@ -160,7 +176,7 @@ Connect to the `PlotterAP` Wi-Fi network and open `192.168.4.1` in a browser.
 
 Edit `src/config.h`:
 
-- `STEP_PER_MM` — steps per mm (belt pitch × pulley teeth × microstepping)
+- `STEP_PER_MM` — steps per mm. Currently 80; the 0.9° motors at 1/16 microstepping need about 126 (estimate, calibrate)
 - `X_MAX_MM` / `Y_MAX_MM` — build area limits (default 304.8 / 609.6 mm for Cricut Expression)
 - `MAX_FEEDRATE` / `ACCELERATION` — motion constraints
 - `BUZZER_PIN` — set to a GPIO for piezo buzzer beeps
@@ -239,7 +255,7 @@ Access via **Settings** key or `$menu` → Settings. Seven items:
 
 ### Display — 128×64 OLED Status View
 
-The original 128×64 graphical LCD is emulated on the SSD1322 OLED:
+Status layout on the 128×64 OLED:
 
 ```
 [Land] [MixN] [Qty] [FPG] [FTL] [AF]  Snd PS   ← mode bar
@@ -258,11 +274,14 @@ multi-cut and mode settings. **STOP** (dedicated pin) aborts any running operati
 
 ## Pressure Control
 
-PWM solenoid via logic-level MOSFET (e.g., IRLZ44N). 5 kHz, 8-bit, LEDC channel 0.
+PWM solenoid via a gate driver and IRLZ44N MOSFET. 5 kHz, 8-bit, LEDC channel 0.
 
-- **Speed potentiometer** (10 kΩ, GPIO 5): maps ADC to 5 discrete levels via calibration.
+**Do not connect the solenoid yet:** the supply is about 18 V but the solenoid was described as 12 V. Its resistance must
+be measured and a duty limit added to the firmware first.
+
+- **Speed potentiometer** (GPIO 2): maps ADC to 5 discrete levels via calibration.
   Each level maps to a feed rate (500–3000 mm/min).
-- **Pressure potentiometer** (10 kΩ, GPIO 35): maps ADC to 5 discrete levels via calibration.
+- **Pressure potentiometer** (GPIO 1): maps ADC to 5 discrete levels via calibration.
   Each level maps to 0–100% solenoid duty (0, 25, 50, 75, 100).
 - **G-code**: `M3 S<0-100>` engages solenoid at given pressure; `M5` disengages.
 - **Priority**: G-code S-value > potentiometer.
@@ -272,9 +291,12 @@ PWM solenoid via logic-level MOSFET (e.g., IRLZ44N). 5 kHz, 8-bit, LEDC channel 
 
 ## OLED Display
 
-Newhaven NHD-2.7-12864OLED (SSD1322, 128×64, SPI, monochrome yellow/black) via
-U8G2 software SPI. Refresh rate 4 Hz in status mode; the menu system draws at
-its own pace.
+The original display is documented as a UG-2864ASYDT01 (SSD1325, 128×64, yellow on black, 4-wire SPI, 4 MHz maximum),
+mounted upside down. The ESP32 drives it directly through a 5 V buffer; no Arduino is needed.
+
+The firmware still uses the U8g2 driver for the SSD1322 over software SPI. It must change to
+`U8G2_SSD1325_NHD_128X64_F_4W_HW_SPI` with 180° rotation (`U8G2_R2`). Refresh rate is 4 Hz in status mode; the menu system
+draws at its own pace.
 
 ## Dual-Core Architecture
 
@@ -308,7 +330,7 @@ On-device SVG `<path>` → G-code conversion. Supported commands:
 
 Bezier curves are approximated with line segments (configurable via
 `SVG_CURVE_STEPS`). viewBox scaling preserves aspect ratio. Max file size 2 MB.
-Magnification defaults to 1.0x on startup, adjustable via quadrature encoder (GPIO 18/23) in 0.1x steps up to 4.0x.
+Magnification defaults to 1.0x on startup, adjustable via quadrature encoder in 0.1x steps up to 4.0x.
 
 ### HPGL (HP Graphics Language)
 
@@ -331,25 +353,21 @@ Auto-detected by two uppercase letters at line start. Alternatively force with
 Scale: 1016 HPGL units per inch (40 units/mm). Override via `HPGL_UNITS_PER_MM`.
 User-unit scaling via `SC`/`IP` is applied automatically when present in the file.
 
-## Pin Sharing & Conflicts
+## Pending Firmware Changes
 
-| GPIO | Primary      | Shared With             |
-|------|--------------|-------------------------|
-| 4    | OLED RST     | KBD_ROW4 (saved/restored)|
-| 19   | USB_DN       | (fixed USB OTG pin)     |
-| 20   | USB_DP       | (fixed USB OTG pin)     |
-| 21   | BTN_BACK     | KBD_ROW3                |
-| 22   | BTN_SELECT   | KBD_ROW2                |
-| 25   | BTN_DOWN     | KBD_DATA                |
-| 33   | BTN_UP       | KBD_CLK                 |
-| 5    | Pot (speed)  | Speed potentiometer ADC   |
-| 34   | ENDSTOP      |                     |
-| 36   | KBD_ROW0     | ADC1 input-only         |
-| 39   | KBD_ROW1     | ADC1 input-only         |
-| 18   | ENC_A        | Quadrature encoder A    |
-| 23   | ENC_B        | Quadrature encoder B    |
+| Item | Now in the code | Needed for the new hardware |
+|------|-----------------|-----------------------------|
+| Pin map (`src/config.h`) | Old map, unusable on the ESP32-S3 | [Wiring](#wiring) table |
+| Display driver | SSD1322, software SPI | SSD1325, hardware SPI, rotated 180° |
+| PSRAM (`platformio.ini`) | Builds in quad mode | `board_build.arduino.memory_type = qio_opi` |
+| Flash size | 8 MB | 16 MB, `default_16MB.csv` |
+| Buzzer | Disabled, LEDC channel 1 | GPIO 46, LEDC channel 2 (channel 1 shares the solenoid timer) |
+| `STEP_PER_MM` | 80 | About 126, then calibrate |
+| Solenoid | Up to 100% duty | Duty limit from the measured resistance |
+| Letter and digit keys | Wrong characters | Lookup table |
+| Step generation | Bursts, once per millisecond | Hardware timer |
 
-Set `KBD_ENABLE 0` to disable keyboard and recover buttons.
+Details are in [`Upgrade_Plan.md`](Upgrade_Plan.md), section 3.
 
 ## Project Structure
 
@@ -368,7 +386,7 @@ Set `KBD_ENABLE 0` to disable keyboard and recover buttons.
 │   ├── psram_buffer.h/cpp  PSRAM file buffer (4 MB pool, overflow error)
 │   ├── svg_parser.h/cpp    SVG → G-code converter (paths + primitives + transforms)
 │   ├── wifi_server.h/cpp   Async web server + WebSocket
-│   ├── display.h/cpp       SSD1322 OLED — Plotter status view + menu + error + FW progress
+│   ├── display.h/cpp       OLED (SSD1322 driver, SSD1325 pending) — Plotter status view + menu + error + FW progress
 │   └── menu.h/cpp          Plotter-style menu (Browse USB [dir nav], Settings [NVS], About, FW confirm)
 ├── scripts/
 │   └── versioning.py       PlatformIO extra script: auto build number + versioned bin
@@ -377,6 +395,8 @@ Set `KBD_ENABLE 0` to disable keyboard and recover buttons.
 │   ├── test_pause_functionality/ M0/M1 pause state machine tests (unity)
 │   ├── test_svg_transforms/    SVG transform parsing tests (unity)
 │   └── test_wifi_fallback/     WiFi station fallback tests (unity)
+├── Hardware/               KiCad 10 schematic, project library, PDF, BOM
+├── Upgrade_Plan.md         Hardware plan, pin map, open measurements, firmware to-do
 ├── platformio.ini          PlatformIO config, PSRAM, extra_scripts
 ├── version.txt             SemVer + build counter (auto-managed)
 ├── CHANGELOG.md            Release history per Keep a Changelog
