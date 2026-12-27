@@ -380,6 +380,7 @@ Build number is managed automatically via `scripts/versioning.py`.
 - `Hardware/`: KiCad 10 schematic rev 0.1, project library, PDF and BOM. Connector pinouts for the original machine are provisional
 - Dual ESP32 board footprint for 25.40 mm and 22.86 mm row spacing
 - `src/pin_check.h`: the build fails if a pin in `config.h` is invalid on the ESP32-S3-N16R8 or used twice
+- Web page: connect the plotter to your Wi-Fi, and change its own network name and password
 
 ### Changed
 - `README.md` and `USER_MANUAL.md` now describe the new hardware: N16R8 board, 0.9° motors, original SSD1325 display, new GPIO wiring
@@ -390,6 +391,7 @@ Build number is managed automatically via `scripts/versioning.py`.
 - Motion: steps are timed individually and sent by a hardware timer instead of in 1 ms bursts
 - Motors stay powered between moves and during a pause, and switch off after 60 s without activity
 - STOP also works during blade pivots and mat load/unload, and leaves the motors holding
+- Wi-Fi: the plotter's own network always stays on, also when joined to another one
 - Buzzer enabled on GPIO 46, LEDC channel 2 (channel 1 shares a timer with the solenoid)
 
 ### Removed
@@ -405,6 +407,8 @@ Build number is managed automatically via `scripts/versioning.py`.
 - Position was set to the target even when some steps had not been sent
 - Queued moves started from the current position instead of the end of the previous move
 - Blade pivots and mat load/unload moves never ran
+- Web page script stopped with an error, so none of its buttons worked
+- IP address on the display was read from freed memory
 - Typing a 32nd on-screen character wrote one byte past the text buffer
 
 ### Known Issues

@@ -53,8 +53,8 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
   `<polygon>`). viewBox scaling and quadrature encoder zoom (0.1×–4.0×). Max 2 MB.
   Smooth bezier reflection (`S`/`T`) correctly mirrors previous control point.
   **Enhanced SVG `<g transform>` support**: scale, rotate, skew, matrix transforms.
-- **Dual-core**: Core 0 runs custom S-curve motion planner + step generator in a tight
-  loop (stack 8192); Core 1 handles UI, serial, Wi-Fi, file I/O, pots, display, keyboard.
+- **Dual-core**: Core 0 plans the S-curve motion and buffers steps (stack 8192); a timer
+  interrupt sends them; Core 1 handles UI, serial, Wi-Fi, file I/O, pots, display, keyboard.
 - **Single endstop homing**: homes X axis (rightmost = X_MAX_MM), backs off, tracks
   position. Configurable timeout (`HOMING_MAX_STEPS` = 50000) prevents runaway on
   missing endstop.
@@ -66,14 +66,14 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
   (5 kHz, 8-bit, LEDC). Priority: G-code S-value > potentiometer.
 - **Non-blocking**: All beeps, button debouncing, and post-cut continuations use
   timestamp-based state machines — no `delay()` or `while(state==RUNNING)`busy-waits.
-- **WiFi station mode**: Supports both AP and STA WiFi modes with fallback to AP if
-  station connection fails. Credentials persist in NVS.
+- **WiFi setup on the web page**: join an existing network or change the plotter's own network name and
+  password from a browser. The plotter's own network always stays on. Credentials persist in NVS.
 
 ### Communication & Storage
 - **Serial**: 115200 baud terminal
 - **Wi-Fi AP**: AsyncWebServer + WebSocket, file upload to PSRAM, command log
-- **Wi-Fi Station Mode**: Optional STA mode with fallback to AP if connection fails.
-  Credentials saved to NVS and applied live.
+- **Wi-Fi Station Mode**: Optional, alongside the plotter's own network. Set up on the web page,
+  saved to NVS and applied live.
 - **USB flash drive** (native ESP32-S3 OTG): file listing with directory navigation,
   streaming G-code/HPGL/SVG playback with pause/resume/stop. Full Speed (12 Mbps),
   MSC Bulk-Only Transport. GPIO 19 (D−) / 20 (D+), fixed. Periodic health checks
@@ -172,7 +172,9 @@ Run the test suite:
 ~/.platformio/penv/bin/pio test
 ```
 
-Connect to the `PlotterAP` Wi-Fi network and open `192.168.4.1` in a browser.
+Connect to the `PlotterAP` Wi-Fi network (password `plotter123`) and open `http://192.168.4.1` in a browser.
+There you can connect the plotter to your own Wi-Fi and replace the default password. Do change it: anyone on the
+plotter's network can control the machine.
 
 ## Configuration
 
@@ -183,7 +185,7 @@ Edit `src/config.h`:
 - `MAX_FEEDRATE` / `ACCELERATION` — motion constraints
 - `BUZZER_PIN` — buzzer output (GPIO 46), −1 to disable
 - `KBD_STOP` — dedicated STOP button input (GPIO 38)
-- `WIFI_SSID` / `WIFI_PASS` — AP credentials (editable from UI, saved to NVS)
+- `WIFI_SSID` / `WIFI_PASS` — default name and password of the plotter's own network (change them on the web page)
 - `ENC_A_PIN` / `ENC_B_PIN` — quadrature encoder for zoom control
 - `HPGL_UNITS_PER_MM` / `HPGL_PEN_PRESSURE` — HPGL scaling and pen mapping
 - `USB_ENABLE` — 1 to enable USB OTG host, 0 for PSRAM-only (WiFi/serial uploads)
@@ -252,7 +254,7 @@ Access via **Settings** key or `$menu` → Settings. Seven items:
 3. **Multi Cut** — default pass count: 2, 3, or 4
 4. **Mat Size** — 12×12″ or 12×24″
 5. **Character Images** — Show or Hide preview
-6. **WiFi** — edit SSID and password via Plotter keyboard, saved to NVS, applied live
+6. **WiFi** — plotter's own network name and password via Plotter keyboard (the web page accepts every symbol)
 7. **Calibrate** — Speed Cal / Pressure Cal / Reset Cal (step through 5 detents, save to NVS)
 
 ### Display — 128×64 OLED Status View

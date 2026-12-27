@@ -185,7 +185,9 @@ Seven sub-pages:
 **WiFi Editor**: Selecting "WiFi" shows the current SSID and password (masked
 with `*`). Choose "SSID" or "Password" to enter text edit mode using the Plotter
 keyboard (see §2.2 Text Editing Mode above). Select "Save" to write credentials
-to NVS and restart the Wi-Fi access point with the new settings.
+to NVS and restart the Wi-Fi access point with the new settings. These settings are for the
+plotter's own network. The keyboard has no keys for symbols such as `!`, `@` or `_`, so the web
+page is the easier way (see §7.1).
 
 **Settings Persistence**: Language, Units, Mat Size, and Character Images settings
 are saved to NVS automatically whenever you change them. They are restored on the
@@ -362,7 +364,8 @@ When power is applied, the firmware runs the following sequence in `setup()`:
 
 - Starts soft-AP with SSID/password from NVS or config.h defaults
 - Starts AsyncWebServer on port 80 with WebSocket `/ws`
-- Displays AP IP address on OLED
+- Joins the saved Wi-Fi network, if one was set up on the web page (in the background, up to 20 s)
+- Displays the IP address on OLED: the joined network's if connected, otherwise the plotter's own
 
 ### 5.12 Motion Task (Core 0)
 
@@ -461,6 +464,22 @@ compensation layer. The `KNIFE_ANGLE_THRESHOLD_DEG` (default 15°) and
 | `$gcode` | Force G-code mode (or auto-detect) |
 | `$status` | Dump PlotterState as JSON (mode, speed, pressure, position, state, zoom) |
 | `?` | Report position + pressure |
+
+### 7.1 Wi-Fi Setup from a Browser
+
+1. Connect your phone or computer to the plotter's network (`PlotterAP`, password `plotter123`).
+2. Open `http://192.168.4.1`.
+3. Under **Connect to your Wi-Fi**, enter your network name and password and press **Connect**.
+4. After a few seconds the page shows the plotter's address on your network. The OLED shows it too.
+
+The plotter supports 2.4 GHz networks only. Its own network stays on, so you can always return to
+`http://192.168.4.1`. Your phone may briefly lose the connection while the plotter joins, because both
+networks must share a channel. If joining fails, the plotter retries every minute while nobody is
+using its own network.
+
+Under **Plotter's own network** you can change its name and password. Change the default password:
+anyone on that network can control the machine. The page is not encrypted, so set up passwords while
+connected to the plotter's own network.
 
 ---
 

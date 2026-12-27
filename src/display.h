@@ -15,7 +15,7 @@ public:
     void setPosition(float x, float y) { _x = x; _y = y; }
     void setPressure(int pct) { _pressure = pct; }
     void setZoom(float z) { _zoom = z; }
-    void setIP(const char* ip) { _ip = ip; }
+    void setIP(const char* ip) { strlcpy(_ip, ip, sizeof(_ip)); }
 
     // Plotter UI state link
     void setPlotterState(PlotterState* cs) { _cs = cs; }
@@ -42,7 +42,7 @@ private:
     // R2 = 180°: the original display is mounted upside down
     U8G2_SSD1325_NHD_128X64_F_4W_HW_SPI _u8g2{U8G2_R2, OLED_CS, OLED_DC, OLED_RST};
     const char* _state{"IDLE"};
-    const char* _ip{""};
+    char _ip[16]{};
     float _x{0}, _y{0};
     int _pressure{0};
     float _zoom{1.0f};

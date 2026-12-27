@@ -141,10 +141,9 @@ void PlotterController::initialize() {
     pinMode(SPEED_PIN, INPUT);
     updateSpeed(plotter, display, currentFeed, stepper);
 
-    wifiServer.begin(plotter.wifiSSID, plotter.wifiPass, WIFI_AP_MODE);
     wifiServer.setCmdCallback(onWiFiCmd);
-
-    display.setIP(WiFi.softAPIP().toString().c_str());
+    wifiServer.begin(plotter.wifiSSID, plotter.wifiPass);
+    display.setIP(wifiServer.address().c_str());
 
     xTaskCreatePinnedToCore(
         motionTask,
@@ -167,7 +166,15 @@ void PlotterController::run() {
 #else
     handleKeyboard();
 #endif
-    wifiServer.handleClient();
+    if (wifiServer.handleClient()) display.setIP(wifiServer.address().c_str());
+
+    // The plotter's own network was changed on the web page
+    WifiCredentials ap;
+    if (wifiServer.takeApChange(ap)) {
+        strlcpy(plotter.wifiSSID, ap.ssid, sizeof(plotter.wifiSSID));
+        strlcpy(plotter.wifiPass, ap.pass, sizeof(plotter.wifiPass));
+        menu.saveWiFi();  // stores it and sets wifiChanged
+    }
 
     // Poll USB host stack (required for native USB OTG host)
     pollUSB();
@@ -176,8 +183,8 @@ void PlotterController::run() {
     if (plotter.wifiChanged) {
         plotter.wifiChanged = false;
         Serial.printf("// restarting WiFi with SSID: %s\n", plotter.wifiSSID);
-        wifiServer.begin(plotter.wifiSSID, plotter.wifiPass, WIFI_AP_MODE);
-        display.setIP(WiFi.softAPIP().toString().c_str());
+        wifiServer.begin(plotter.wifiSSID, plotter.wifiPass);
+        display.setIP(wifiServer.address().c_str());
     }
 
     updateBeep();
@@ -201,6 +208,7 @@ void PlotterController::run() {
             psramBuf.clear();
             state.store(IDLE);
             stepper.stop();
+            knifeCompReset();  // drop a waiting cut and track the real position
             this->beep(BEEP_FREQ, BEEP_LONG_MS);
             Serial.println("// stopped");
         }
@@ -208,7 +216,6 @@ void PlotterController::run() {
 #endif
 
     bool mc = moveComplete.exchange(false);
-            knifeCompReset();  // drop a waiting cut and track the real position
     if (mc) {
         display.setPosition(stepper.currentX(), stepper.currentY());
         Serial.println("ok");

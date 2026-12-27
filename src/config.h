@@ -84,10 +84,12 @@
 #define KNIFE_ANGLE_THRESHOLD_DEG  15.0f // min angle change triggering lift/pivot/lower
 #define KNIFE_COMPENSATION_ENABLE  1     // set 0 for plain pen plotter
 
-// WiFi
+// WiFi: the plotter always runs its own network (these defaults) and can also
+// join an existing one, set up on its web page.
 #define WIFI_SSID       "PlotterAP"
 #define WIFI_PASS       "plotter123"
-#define WIFI_AP_MODE    1
+#define WIFI_JOIN_TIMEOUT_MS 20000  // give up joining after this long
+#define WIFI_RETRY_MS        60000  // then try again this often
 #define HTTP_PORT       80
 
 // Original Cricut Expression OLED (UG-2864ASYDT01, SSD1325, 4-wire SPI)
