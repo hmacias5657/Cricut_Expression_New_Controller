@@ -360,7 +360,6 @@ User-unit scaling via `SC`/`IP` is applied automatically when present in the fil
 |------|-----------------|-----------------------------|
 | `STEP_PER_MM` | 80 | About 126, then calibrate |
 | Solenoid | Up to 100% duty | Duty limit from the measured resistance |
-| Letter and digit keys | Wrong characters | Lookup table |
 | Step generation | Bursts, once per millisecond | Hardware timer |
 
 Details are in [`Upgrade_Plan.md`](Upgrade_Plan.md), section 3.

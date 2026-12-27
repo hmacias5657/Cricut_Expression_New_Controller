@@ -396,6 +396,8 @@ Build number is managed automatically via `scripts/versioning.py`.
 ### Fixed
 - Error beep pattern read past its end marker
 - Key backlight could flash on at startup
+- Letter keys typed the wrong letters and digit keys did nothing
+- Typing a 32nd on-screen character wrote one byte past the text buffer
 
 ### Known Issues
 - Nothing has been tested on hardware. Keep the solenoid disconnected: there is no duty limit yet

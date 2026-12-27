@@ -120,3 +120,13 @@ enum {
     KEY_MOVEDN = 113,
     KEY_MOVEDNRIGHT = 114,
 };
+
+// Uppercase letter or digit printed on a key, or 0 if it has neither.
+// Key codes follow the keyboard rows (QWERTY, 1..9 then 0), not the alphabet.
+constexpr char keyToChar(int key) {
+    return (key >= KEY_1 && key <= KEY_0) ? "1234567890"[key - KEY_1]
+         : (key >= KEY_Q && key <= KEY_P) ? "QWERTYUIOP"[key - KEY_Q]
+         : (key >= KEY_A && key <= KEY_L) ? "ASDFGHJKL"[key - KEY_A]
+         : (key >= KEY_Z && key <= KEY_M) ? "ZXCVBNM"[key - KEY_Z]
+         : 0;
+}

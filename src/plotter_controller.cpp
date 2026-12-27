@@ -986,14 +986,14 @@ void PlotterController::handlePlotterKey(int key) {
                 this->menu.feedCancel();
             } else if (key == KEY_BACKSPACE) {
                 this->menu.feedBackspace();
-            } else if (key >= KEY_A && key <= KEY_Z) {
-                char c = 'A' + (key - KEY_A);
+            } else if (isalpha(keyToChar(key))) {
+                char c = keyToChar(key);
                 if (this->shiftMode) c = tolower(c);
                 this->menu.feedChar(c);
                 if (this->shiftMode == 1) this->shiftMode = 0;
                 this->plotter.shiftState = this->shiftMode;
-            } else if (key >= KEY_0 && key <= KEY_9) {
-                this->menu.feedChar('0' + (key - KEY_0));
+            } else if (isdigit(keyToChar(key))) {
+                this->menu.feedChar(keyToChar(key));
             } else if (key == KEY_SPACE) {
                 this->menu.feedChar(' ');
             } else if (key == KEY_MINUS) {
@@ -1208,8 +1208,8 @@ void PlotterController::handlePlotterKey(int key) {
             break;
 
         default:
-            if (key >= KEY_A && key <= KEY_Z) {
-                char c = 'A' + (key - KEY_A);
+            if (isalpha(keyToChar(key))) {
+                char c = keyToChar(key);
                 if (this->shiftMode) c = tolower(c);
                 if (this->plotter.charCount < MAX_ONSCREEN_CHARS) {
                     this->plotter.chars[this->plotter.charCount++] = c;
@@ -1217,8 +1217,8 @@ void PlotterController::handlePlotterKey(int key) {
                 }
                 if (this->shiftMode == 1) this->shiftMode = 0;
                 this->plotter.shiftState = this->shiftMode;
-            } else if (key >= KEY_0 && key <= KEY_9) {
-                char c = '0' + (key - KEY_0);
+            } else if (isdigit(keyToChar(key))) {
+                char c = keyToChar(key);
                 if (this->plotter.charCount < MAX_ONSCREEN_CHARS) {
                     this->plotter.chars[this->plotter.charCount++] = c;
                     this->plotter.chars[this->plotter.charCount] = '\0';

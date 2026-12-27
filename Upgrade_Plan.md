@@ -2,7 +2,7 @@
 
 Status: **APPROVED 2026-12-27.** Schematic rev 0.1 is in `Hardware/`. Waiting for measurements M1–M3 and the connector
 pinouts. Firmware: pin map, display driver, PSRAM/flash settings and buzzer channel are updated and build; not tested on
-hardware. Key lookup, step generation, steps per mm and the solenoid duty limit are pending.
+hardware. The key lookup is also fixed. Step generation, steps per mm and the solenoid duty limit are pending.
 
 ## 1. Summary
 
@@ -89,11 +89,12 @@ octal PSRAM on N16R8 (same as N8R8), and GPIO 22–34 are not on standard DevKit
 | 6 | The keyboard runs at 5 V and its shift register can drive 5 V onto a row line. ESP32 pins are not 5 V tolerant. | 74HC4050 on the inputs |
 | 7 | `KBD_LED_EN` is not wired, so the key backlights stay off | Assigned a pin |
 
-### 3.3 Related software bug
+### 3.3 Related software bug (fixed)
 
 The A–Z and 0–9 handling assumes key codes are consecutive, but they follow the keyboard layout. For example, S
 types "B" and the digits never register. This affects text entry and the Wi-Fi editor
-(`src/plotter_controller.cpp`, lines 988, 994, 1210 and 1219). It needs a lookup table.
+(`src/plotter_controller.cpp`, lines 988, 994, 1210 and 1219). Fixed with a lookup table,
+`keyToChar()` in `src/keyboard.h`.
 
 ### 3.4 Motion problems to fix before cutting
 

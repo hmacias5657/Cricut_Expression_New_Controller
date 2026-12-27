@@ -128,7 +128,7 @@ struct PlotterState {
     int8_t          shiftState{0};
 
     // On-screen character buffer
-    char            chars[MAX_ONSCREEN_CHARS]{};
+    char            chars[MAX_ONSCREEN_CHARS + 1]{};  // +1 for the terminator
     int             charCount{0};
     int             cursorPos{0};
 
