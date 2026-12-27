@@ -77,6 +77,9 @@
 
 #define MIN_STEP_US    25         // shortest time between steps (microseconds)
 #define STEP_BUFFER    512        // steps timed in advance (power of two); 512 = 162 ms at 50 mm/s and 63 steps/mm
+#define STEP_AHEAD_US  100000     // but no further ahead than this, so new moves can still raise the speed
+#define CORNER_JUMP    5.0f       // mm/s: largest sudden speed change of an axis where two moves meet
+#define LOOKAHEAD_MM   10.0f      // moves queued beyond the next one; stopping from full speed takes about 4 mm
 #define MOTOR_IDLE_TIMEOUT_MS 60000  // motors stay powered this long after the last activity
 #define HOMING_MIN_STEP_US 50     // minimum step period during homing (µs)
 
@@ -163,7 +166,7 @@
 
 // Buffer
 #define GCODE_LINE_MAX  128
-#define PLANNER_BUFFER  16
+#define PLANNER_BUFFER  32
 
 // --- Plotter Expression UI Emulation ---
 // Buzzer / sound

@@ -14,6 +14,8 @@ struct PlannerMove {
     int32_t targetStepX{0};
     int32_t targetStepY{0};
     float feedrate{0};       // mm/s
+    float length{0};         // mm
+    float maxEntry{0};       // mm/s, limit for passing the corner before this move
 };
 
 class StepperControl {
@@ -28,6 +30,10 @@ public:
     bool queueMove(float x, float y, float feedrate);   // false if the queue is full
     bool isQueueFull() const { return _queueCount >= PLANNER_BUFFER; }
     bool isQueueEmpty() const { return _queueCount == 0; }
+    bool wantsMove();        // room, and too little queued to run at full speed
+    // Removes queued moves that are not needed to come to a stop and returns
+    // them, first one first. Returns how many (up to PLANNER_BUFFER).
+    int takeBack(PlannerMove* out);
     int queueRemaining() const { return PLANNER_BUFFER - _queueCount; }
     void queueFlush();  // stop at once and drop all moves; motors stay powered
     void run();         // call often from the motion task, in every state
@@ -55,6 +61,13 @@ private:
     // Where the last buffered move ends
     int32_t _bufStepX{0};
     int32_t _bufStepY{0};
+
+    // Direction and length of the last queued move, for the corner speed
+    float _lastDirX{0}, _lastDirY{0}, _lastLength{0};
+    volatile uint32_t _lastQueuedMs{0};
+
+    // Speed at the end of the last started move
+    float _exitSpeed{0};
 
     // Move being converted into steps
     MotionProfile _profile;
@@ -90,10 +103,15 @@ private:
     uint32_t _head{0};           // next free entry
     uint32_t _tail{0};           // next entry to send
     uint32_t _timerOn{0};
+    uint32_t _pushedUs{0};       // running totals of the waits; the difference is
+    uint32_t _sentUs{0};         // how far ahead the buffer reaches
     uint32_t _flushing{0};
     uint32_t _inIsr{0};
 
     bool startNextMove();
+    float cornerSpeed(float dirX, float dirY, float length) const;
+    float plannedExit(int count) const;
+    bool aheadEnough();
     void pushSteps();
     void startTimer();
     void writeDirections(uint32_t bits);

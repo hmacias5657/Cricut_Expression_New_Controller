@@ -40,7 +40,9 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
   M0/M1 (pause), M2/M30 (end), G20/G21 (inches/mm).
 - **S-curve motion**: Jerk-limited motion profile (`motion_profile.h`). Every step is timed from the
   profile and sent by a hardware timer, so steps are evenly spaced. Position counts only steps really sent.
-  Each move starts and ends at rest. Motors stay powered between moves (`MOTOR_IDLE_TIMEOUT_MS` = 60 s).
+  Motors stay powered between moves (`MOTOR_IDLE_TIMEOUT_MS` = 60 s).
+- **Look-ahead**: Curves are drawn without stopping between segments. The speed through each corner depends
+  on how sharp it is (`CORNER_JUMP`), and the plotter can always stop within the moves it already knows.
 - **Drag knife compensation**: Lift/pivot/lower corner sequence when direction change
   exceeds `KNIFE_ANGLE_THRESHOLD_DEG` (15°). Configurable offset (`KNIFE_OFFSET_MM` = 0.75 mm).
 - **Ordered jobs**: `job.cpp` turns lines into actions and runs them in order. The blade, dwell, pause

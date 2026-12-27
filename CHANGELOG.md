@@ -391,6 +391,8 @@ Build number is managed automatically via `scripts/versioning.py`.
 - Display driver: SSD1325 over hardware SPI, rotated 180° (was SSD1322 over software SPI)
 - `platformio.ini`: octal PSRAM and 16 MB flash layout. The first flash must be a serial upload
 - Motion: steps are timed individually and sent by a hardware timer instead of in 1 ms bursts
+- Curves no longer stop at the end of every segment: the planner looks ahead and only slows down for corners
+- Pause stops within the moves needed to slow down; the rest continue on resume
 - Motors stay powered between moves and during a pause, and switch off after 60 s without activity
 - STOP also works during blade pivots and mat load/unload, and leaves the motors holding
 - Wi-Fi: the plotter's own network always stays on, also when joined to another one

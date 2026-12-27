@@ -369,7 +369,9 @@ When power is applied, the firmware runs the following sequence in `setup()`:
 ### 5.12 Motion Task (Core 0)
 
 - Creates `motionTask` pinned to Core 0 (stack 8192, priority 1)
-- Plans S-curve moves and buffers up to 512 timed steps; a hardware timer interrupt sends them
+- Plans S-curve moves and buffers up to 512 timed steps (about 0.1 s); a hardware timer interrupt sends them
+- Looks at least 10 mm ahead (`LOOKAHEAD_MM`, up to 32 moves), so curves run without stopping at every segment.
+  It slows down for corners: lower `CORNER_JUMP` for gentler corners, raise it for faster ones
 - Switches the motors off after 60 s without activity (`MOTOR_IDLE_TIMEOUT_MS`), never during a job or pause
 
 ### 5.13 Main Loop (Core 1)
@@ -468,8 +470,8 @@ compensation layer. The `KNIFE_ANGLE_THRESHOLD_DEG` (default 15°) and
 ### 7.1 Cutting from a Browser
 
 **Upload File** accepts G-code, HPGL and SVG files up to 4 MB (SVG 2 MB). Then use **Start**,
-**Pause**, **Resume** and **Stop**. Pausing finishes the last few moves already sent and lifts the
-blade. If the machine is not homed yet, it homes first.
+**Pause**, **Resume** and **Stop**. Pausing slows down to a stop, which takes about half a second
+on a curve; a straight line is finished first. It then lifts the blade. If the machine is not homed yet, it homes first.
 
 Over serial, each G-code or HPGL line is answered with `ok` once it is accepted.
 

@@ -30,7 +30,7 @@ public:
 
     bool start();       // play the loaded file with the current modes
     void stop();        // stop at once and lift the blade
-    void pause();       // finishes the moves already sent, then lifts the blade
+    void pause();       // stops at the end of the current move, then lifts the blade
     void resume();
     void update();      // call every main loop
 

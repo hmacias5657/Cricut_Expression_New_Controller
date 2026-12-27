@@ -108,6 +108,7 @@ bool IRAM_ATTR StepperControl::onTimer(void* arg) {
         if (ev & EV_STEP_X) self->_stepX = self->_stepX + ((ev & EV_DIR_X) ? 1 : -1);
         if (ev & EV_STEP_Y) self->_stepY = self->_stepY + ((ev & EV_DIR_Y) ? 1 : -1);
 
+        STORE(self->_sentUs, LOAD(self->_sentUs) + (ev & EV_US));
         tail++;
         STORE(self->_tail, tail);
         if (tail != LOAD(self->_head)) {
@@ -152,7 +153,17 @@ bool StepperControl::queueMove(float x, float y, float feedrate) {
     const int32_t ty = lroundf(y * STEP_PER_MM);
     if (tx == _planStepX && ty == _planStepY) return true;  // nothing to move
 
+    const float dx = (tx - _planStepX) / STEP_PER_MM;
+    const float dy = (ty - _planStepY) / STEP_PER_MM;
+    const float length = hypotf(dx, dy);
+
     PlannerMove& m = _queue[(_queueHead + _queueCount) % PLANNER_BUFFER];
+    m.length = length;
+    m.maxEntry = cornerSpeed(dx / length, dy / length, length);
+    _lastDirX = dx / length;
+    _lastDirY = dy / length;
+    _lastLength = length;
+    _lastQueuedMs = millis();
     m.targetStepX = tx;
     m.targetStepY = ty;
     m.feedrate = constrain(feedrate, 10.0f, MAX_FEEDRATE) / 60.0f;
@@ -160,6 +171,61 @@ bool StepperControl::queueMove(float x, float y, float feedrate) {
     _planStepY = ty;
     _queueCount = _queueCount + 1;
     return true;
+}
+
+// Highest speed for passing from the last queued move into a new one.
+float StepperControl::cornerSpeed(float dirX, float dirY, float length) const {
+    if (_lastLength <= 0) return 0;
+
+    // The speed changes suddenly by v * jump, where jump = 2 sin(turn / 2)
+    const float jump = hypotf(dirX - _lastDirX, dirY - _lastDirY);
+    if (jump < 0.001f) return MAX_FEEDRATE / 60.0f;
+    const float sudden = CORNER_JUMP / jump;
+
+    // Many short moves make a curve: also limit the sideways acceleration
+    const float radius = 0.5f * (length + _lastLength) / jump;
+    return fminf(fminf(sudden, sqrtf(ACCELERATION * radius)), MAX_FEEDRATE / 60.0f);
+}
+
+// Highest speed at the start of the queue from which its first `count` moves
+// can still come to a stop, respecting every corner.
+float StepperControl::plannedExit(int count) const {
+    float v = 0;
+    for (int i = count - 1; i >= 0; i--) {
+        const PlannerMove& m = _queue[(_queueHead + i) % PLANNER_BUFFER];
+        v = fminf(MotionProfile::brakeFrom(v, m.length, ACCELERATION, JERK), fminf(m.maxEntry, m.feedrate));
+    }
+    return v;
+}
+
+bool StepperControl::wantsMove() {
+    Guard g(_lock);
+    if (_queueCount >= PLANNER_BUFFER) return false;
+    float beyond = 0;
+    for (int i = 1; i < _queueCount; i++) beyond += _queue[(_queueHead + i) % PLANNER_BUFFER].length;
+    return beyond < LOOKAHEAD_MM;
+}
+
+int StepperControl::takeBack(PlannerMove* out) {
+    Guard g(_lock);
+    // Keep only what is needed to stop from the speed already planned
+    int keep = 0;
+    while (keep < _queueCount && plannedExit(keep) < _exitSpeed) keep++;
+    const int n = _queueCount - keep;
+    for (int i = 0; i < n; i++) out[i] = _queue[(_queueHead + keep + i) % PLANNER_BUFFER];
+    if (n == 0) return 0;
+
+    if (keep > 0) {
+        const PlannerMove& last = _queue[(_queueHead + keep - 1) % PLANNER_BUFFER];
+        _planStepX = last.targetStepX;
+        _planStepY = last.targetStepY;
+    } else {
+        _planStepX = _bufStepX;
+        _planStepY = _bufStepY;
+    }
+    _lastLength = 0;  // the next move starts from rest
+    _queueCount = keep;
+    return n;
 }
 
 bool StepperControl::isRunning() const {
@@ -181,6 +247,9 @@ void StepperControl::queueFlush() {
     _queueCount = 0;
     _moveActive = false;
     _carryUs = 0;
+    _exitSpeed = 0;
+    _lastLength = 0;
+    _pushedUs = LOAD(_sentUs);
     _planStepX = _bufStepX = _stepX;
     _planStepY = _bufStepY = _stepY;
 }
@@ -215,6 +284,10 @@ void StepperControl::setCurrentPosition(float x, float y) {
 // Takes the next move from the queue. It starts where the previous one ends.
 bool StepperControl::startNextMove() {
     if (_queueCount == 0) return false;
+    // Starting from rest: give the sender a moment to queue the moves after
+    // this one, or it would have to stop at its end
+    if (_exitSpeed == 0 && _queueCount < PLANNER_BUFFER && millis() - _lastQueuedMs < 10) return false;
+
     const PlannerMove m = _queue[_queueHead];
     _queueHead = (_queueHead + 1) % PLANNER_BUFFER;
 
@@ -234,12 +307,27 @@ bool StepperControl::startNextMove() {
     _err = _major / 2;
     _moveBits = (dx >= 0 ? EV_DIR_X : 0) | (dy >= 0 ? EV_DIR_Y : 0);
     _lastStepUs = 0;
-    _profile.plan(hypotf(dx, dy) / STEP_PER_MM, v, ACCELERATION, JERK);
     _moveActive = true;
     _queueCount = _queueCount - 1;  // after _moveActive, so isRunning() never drops out
 
+    const float entry = _exitSpeed;
+    float exit = fminf(plannedExit(_queueCount), MotionProfile::reachable(entry, m.length, ACCELERATION, JERK));
+    if (exit > v) {
+        // Limited by this move's feed or the dial. If the dial was just turned
+        // down, slow down only as fast as the machine can.
+        exit = fminf(exit, fmaxf(v, MotionProfile::slowest(entry, m.length, ACCELERATION, JERK)));
+    }
+    _exitSpeed = exit;
+    _profile.plan(m.length, entry, exit, v, ACCELERATION, JERK);
+
     if (!_enabled) enable(true);
     return true;
+}
+
+// True if enough steps are buffered. Two are always allowed, for slow moves.
+bool StepperControl::aheadEnough() {
+    const uint32_t count = LOAD(_head) - LOAD(_tail);
+    return count >= STEP_BUFFER || (count >= 2 && _pushedUs - LOAD(_sentUs) > STEP_AHEAD_US);
 }
 
 // Fills the step buffer from the active move.
@@ -247,8 +335,8 @@ void StepperControl::pushSteps() {
     const float mmPerStep = _profile.dist / _major;
 
     while (_index <= _major) {
+        if (aheadEnough()) return;  // continue next time
         const uint32_t head = LOAD(_head);
-        if (head - LOAD(_tail) >= STEP_BUFFER) return;  // full, continue next time
 
         // Each step is due halfway through its own slice of the distance
         const uint64_t due = (uint64_t)(_profile.timeAt((_index - 0.5f) * mmPerStep) * 1e6f);
@@ -267,6 +355,7 @@ void StepperControl::pushSteps() {
         if (_dy > _dx || minor) bits |= EV_STEP_Y;
 
         _steps[head & (STEP_BUFFER - 1)] = wait | bits;
+        _pushedUs += wait;
         STORE(_head, head + 1);
         _index++;
     }
@@ -280,8 +369,8 @@ void StepperControl::run() {
     // Busy means homing or a flush on the other core: just try again next time
     if (xSemaphoreTakeRecursive(_lock, 0) != pdTRUE) return;
 
-    // Buffer moves until the queue is empty or the step buffer is full
-    while ((_moveActive || startNextMove())) {
+    // Buffer moves until the queue is empty or enough steps are waiting
+    while (!aheadEnough() && (_moveActive || startNextMove())) {
         pushSteps();
         startTimer();
         if (_moveActive) break;

@@ -4,9 +4,6 @@
 #include <math.h>
 #include <string.h>
 
-// Moves handed to the stepper queue in advance. Few, so that a pause is quick.
-static constexpr int MOVES_AHEAD = 4;
-
 void JobRunner::begin(StepperControl* stepper, PSRAMBuffer* file, PlotterState* ui, bool* forceHpgl, const Hooks& hooks) {
     _stepper = stepper;
     _file = file;
@@ -312,7 +309,15 @@ void JobRunner::stop() {
 }
 
 void JobRunner::pause() {
-    if (busy()) _paused = true;
+    if (_paused || !busy()) return;
+    _paused = true;
+
+    // Take back the moves that have not started, except the ones needed to stop
+    static PlannerMove moves[PLANNER_BUFFER];
+    for (int i = _stepper->takeBack(moves); i-- > 0;) {
+        _actions.push_front(Action{ACT_MOVE, moves[i].targetStepX / STEP_PER_MM, moves[i].targetStepY / STEP_PER_MM,
+                                   moves[i].feedrate * 60.0f});
+    }
 }
 
 void JobRunner::resume() {
@@ -363,7 +368,7 @@ void JobRunner::execute() {
 
         const Action a = _actions.front();
         if (a.type == ACT_MOVE) {
-            if (PLANNER_BUFFER - _stepper->queueRemaining() >= MOVES_AHEAD) return;
+            if (!_stepper->wantsMove()) return;
             if (!_stepper->queueMove(a.a, a.b, a.c)) return;
             _actions.pop_front();
             continue;
