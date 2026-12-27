@@ -286,8 +286,18 @@ its own pace.
 |      |                         | keyboard, display, state machine      |
 
 Communication between cores: `std::atomic<bool>` `moveComplete` and `std::atomic<State>` `state`
-with `memory_order_seq_cst`. Solenoid PWM (LEDC) is hardware-driven; keyboard scanning,
-beeps, and buttons use non-blocking timestamp-based state machines.
+with `memory_order_seq_cst`, both private members of `PlotterController`. Solenoid PWM (LEDC) is
+hardware-driven; keyboard scanning, beeps, and buttons use non-blocking timestamp-based state machines.
+
+### Controller Architecture
+
+All application state and logic lives in the `PlotterController` class (`plotter_controller.h/cpp`).
+`main.cpp` is a thin shell (~26 lines) that instantiates `PlotterController ctrl;` and delegates
+everything to it. The single `ctrl` global instance (defined in `main.cpp`) is declared
+`extern` in the few modules that still need to call into it directly (`serial_cmd.cpp`,
+`ota_update.cpp`, `knife_comp.cpp`). The old `src/globals.h` extern bridge has been
+eliminated — all state is now private to `PlotterController` and accessed through
+public accessor methods.
 
 ## File Formats
 
@@ -348,7 +358,8 @@ Set `KBD_ENABLE 0` to disable keyboard and recover buttons.
 │   ├── plotter_ui.h         Plotter UI spec constants, enums, PlotterState struct
 ├── src/
 │   ├── config.h            Pin definitions, motion params, feature toggles, FIRMWARE_VERSION
-│   ├── main.cpp            Entry point, state machine, dual-core, Plotter UI, FW update
+│   ├── main.cpp            Entry point: thin shell (setup/loop/motionTask)
+│   ├── plotter_controller.h/cpp   Central controller: all state, G-code/SVG/HPGL handlers, UI, mode transforms
 │   ├── stepper.h/cpp       S-curve (jerk-limited) motion planner + step gen + homing
 │   ├── gcode_parser.h/cpp  G-code interpreter (G0–G4, G28, G90/91, M3–M5, M92, M114 + arcs)
 │   ├── hpgl_parser.h/cpp   HPGL interpreter (IN/PU/PD/PA/PR/SP/LT + SC/IP)

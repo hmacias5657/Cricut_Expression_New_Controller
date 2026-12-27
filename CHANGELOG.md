@@ -333,4 +333,44 @@ Build number is managed automatically via `scripts/versioning.py`.
 - **Phase 3.2 — Paper Saver gap reduction**: Added `PAPER_SAVER_GAP_MM 0.8f` to config.h. In `setupModeTransforms()`, replaced 5 hardcoded `2.0f` gap literals with a computed gap that respects `plotter.funcs.paperSaver`. When enabled, copy spacing shrinks from 2.0mm to 0.8mm in Quantity and AutoFill modes. Commit `9760d5e`.
 - Build verified after each phase: RAM 18.2% (59.7 KB), Flash 26.4% (883 KB), zero errors, zero warnings.
 
+## [1.2.0] — 2026-07-05
+
+### Added
+- **`PlotterController` class** (`include/plotter_controller.h`, `src/plotter_controller.cpp`):
+  - Central controller class encapsulating all global state and logic
+  - G-code callbacks (onMove, onHome, onSolenoid, onReport, onDwell, onError, onFile, onSetSpeed)
+  - SVG plotting (plotSVG, svgMoveTo, svgLineTo, svgPenUp, buildGcodePath, scanBoundingBox)
+  - Mode transforms (setupModeTransforms, applyMoveTransform)
+  - UI helpers (beep, beepError, updateBeep, handleButtons, handlePlotterKey, handleKeyboard)
+  - File operations (playFileFromBuffer, startCut, usbError)
+  - Public accessors for stepper, display, menu, state, USB drive, PSRAM buffer, and all state variables
+
+### Changed
+- **Phase 0 — G-code/SVG/mode transforms to Controller**:
+  - Migrated all G-code callbacks (onMove, onHome, onSolenoid, onReport, onDwell, onError, onFile, onSetSpeed) into PlotterController
+  - Migrated SVG plotting (plotSVG, svgMoveTo, svgLineTo, svgPenUp, buildGcodePath) into PlotterController
+  - Migrated mode transforms (scanBoundingBox, setupModeTransforms, applyMoveTransform) into PlotterController
+  - All now access state via `this->` member access instead of global variables
+- **Phase 4a — beep/buttons/playFile to Controller**:
+  - Migrated beep(), beepError(), updateBeep(), usbError(), startCut(), playFileFromBuffer(), handleButtons() into PlotterController
+- **Phase 4b — keyboard handlers to Controller**:
+  - Migrated handlePlotterKey() (~290 lines) and handleKeyboard() into PlotterController
+  - Removed 317 lines of global key-handling code from main.cpp
+- **Phase 5 — eliminated globals.h**:
+  - Removed all 20 global object definitions and 15 state variables from main.cpp
+  - Removed 4 thin wrapper functions (onSolenoid, onReport, beep, usbError)
+  - Updated serial_cmd.cpp: ~25 global refs replaced with ctrl.getXxx() accessor calls
+  - Updated pot_reader.cpp/h: potPressure passed by reference
+  - Updated ota_update.cpp: uses ctrl.getState() / ctrl.getStepper()
+  - Updated knife_comp.cpp: uses ctrl.getStepper() / ctrl.onSolenoid()
+  - Stripped main.cpp from 126 lines to 26 lines (thin shell: setup/loop/motionTask only)
+
+### Removed
+- `src/globals.h` — entire extern bridge file deleted (86 lines)
+- All global variable definitions from main.cpp (stepper, parser, hpgl, usbDrive, psramBuf, wifiServer, display, menu, kbd, state, moveComplete, etc.)
+
+### Build Verification
+- RAM: 16.2%, Flash: 26.4% (unchanged from Phase 4b)
+- Zero warnings, zero errors
+
 ---

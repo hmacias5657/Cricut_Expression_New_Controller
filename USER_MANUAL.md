@@ -226,7 +226,7 @@ build number auto-increments on every successful compilation via
 | `HOMING_BACKOFF` | 5.0 | Back-off distance after endstop hit (mm) |
 
 G-code moves are clamped to the `X_MAX_MM` × `Y_MAX_MM` rectangle (see
-`onMove()` in `src/main.cpp`).
+`onMove()` in `src/plotter_controller.cpp`).
 
 ### 4.2 Mat Dimensions (Plotter Mode)
 
