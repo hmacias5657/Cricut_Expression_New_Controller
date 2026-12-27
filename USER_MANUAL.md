@@ -11,9 +11,9 @@ TMC2209 driver modules, original 128×64 OLED (SSD1325, to be confirmed) and ori
 keyboard. Size encoder on GPIO 18/8, speed dial on GPIO 2, pressure dial on GPIO 1,
 endstop on GPIO 17. See the schematic in `Hardware/` and the wiring table in `README.md`.
 
-> **Not ready to run yet.** The GPIO numbers in this manual follow the new schematic, but the
-> firmware still has the old pin map and display driver. See "Pending Firmware Changes" in
-> `README.md`. Nothing has been tested on hardware.
+> **Not ready to cut yet.** The firmware pin map and display driver match the new schematic, but
+> nothing has been tested on hardware. Keep the solenoid disconnected and see "Pending Firmware
+> Changes" in `README.md`.
 
 ---
 
@@ -337,7 +337,7 @@ When power is applied, the firmware runs the following sequence in `setup()`:
 
 ### 5.7 Buzzer
 
-- Configures LEDC channel 1 for buzzer PWM
+- Configures LEDC channel 2 for buzzer PWM (GPIO 46)
 - Plays a startup double-beep: short beep (50 ms) + long beep (200 ms)
 - Double-beep plays even if sound is set to OFF (hardware power-on indicator)
 
@@ -508,7 +508,7 @@ The OLED shows a progress bar with percentage. The update process:
 
 - Stops any running motion and clears the G-code buffer
 - Reads the file from USB in 512-byte chunks (no PSRAM buffering)
-- Writes each chunk to the inactive OTA partition (app1, 3.2 MB)
+- Writes each chunk to the inactive OTA partition (6.25 MB)
 - Validates the complete image with CRC
 - On success: displays "Success! Rebooting..." and restarts into the new firmware after 2 seconds
 - On failure: displays an error message, aborts the update, and returns to the menu
@@ -519,7 +519,9 @@ The OLED shows a progress bar with percentage. The update process:
   Updates always flash the **inactive** partition. After reboot the bootloader
   swaps the active slot.
 - The firmware .bin is typically **~860 KB** (app code) + ~1 MB (bootloader,
-  partitions table) — easily fits in the 3.2 MB OTA partition.
+  partitions table) — easily fits in the 6.25 MB OTA partition.
+- Boards flashed with a version that used the 8 MB layout need one serial upload first. A USB
+  update cannot change the partition table.
 - Keep the USB drive connected during the entire update.
 - If the update fails (USB disconnected, file corruption, etc.), the previous
   firmware remains intact in the active partition and boots normally on reset.

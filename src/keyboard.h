@@ -21,7 +21,6 @@ private:
 
     void writeCols(uint32_t val);
     uint8_t readRows();
-    void saveRestoreRow4(bool restore);
 };
 
 // Key indices (from FreeExpression keypad_expression.h)

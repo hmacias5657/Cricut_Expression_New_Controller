@@ -11,21 +11,26 @@
 #define FIRMWARE_BUILD 0
 #endif
 
+// ── GPIO map: ESP32-S3-N16R8, matches Hardware/ schematic rev 0.1 ──
+// Not usable on this board: 22-25 (do not exist), 26-32 (flash/PSRAM bus),
+// 33-37 (octal PSRAM). Reserved: 0 and 45 (boot strapping), 19/20 (USB),
+// 43/44 (UART0). src/pin_check.h enforces this at compile time.
+
 // Stepper driver pins (STEP/DIR)
-#define X_STEP_PIN    12
-#define X_DIR_PIN     13
-#define Y_STEP_PIN    14
-#define Y_DIR_PIN     27
+#define X_STEP_PIN    4
+#define X_DIR_PIN     5
+#define Y_STEP_PIN    6
+#define Y_DIR_PIN     7
 
 // Enable pin (common for both drivers, active low)
-#define ENABLE_PIN    26
+#define ENABLE_PIN    15
 
 // Endstop (one shared, normally open, NC to GND)
-#define ENDSTOP_PIN   34
+#define ENDSTOP_PIN   17
 #define ENDSTOP_TRIGGERED (digitalRead(ENDSTOP_PIN) == LOW)
 
 // Solenoid pen lifter (PWM-driven via MOSFET)
-#define SOLENOID_PIN  32
+#define SOLENOID_PIN  16
 #define SOLENOID_PWM_CH   0
 #define SOLENOID_PWM_FREQ 5000
 #define SOLENOID_PWM_RES  8        // 8-bit, duty 0-255
@@ -34,14 +39,14 @@
 #define SOLENOID_DOWN HIGH
 
 // Potentiometer for cutter pressure (ADC input)
-#define POT_PIN          35
+#define POT_PIN          1       // ADC1 (ADC2 does not work with WiFi on)
 #define POT_LOOKBACK     4         // EMA smoothing factor (higher = smoother)
 
 // USB host timeouts (ms)
 #define USB_TIMEOUT_MS   5000
 
 // Potentiometer for cutting speed (ADC input, maps to 1-5 speed bars)
-#define SPEED_PIN        5
+#define SPEED_PIN        2       // ADC1
 #define SPEED_LOOKBACK   4
 
 // Calibration radius: ±5% of ADC range for detent snapping
@@ -51,13 +56,6 @@
 // Set USB_ENABLE 0 to disable and use PSRAM-only mode (WiFi/serial uploads)
 // USB D+/D- are fixed on GPIO 20/19 (internal PHY, no configurable pins)
 #define USB_ENABLE       1
-
-// I2C IO expander (MCP23017) for extra GPIO if needed
-// Set I2C_IO_EXPANDER_ENABLE 1 if pin shortage arises
-#define I2C_IO_EXPANDER_ENABLE 0
-#define I2C_SDA_PIN      -1    // set to GPIO for SDA
-#define I2C_SCL_PIN      -1    // set to GPIO for SCL
-#define I2C_EXPANDER_ADDR 0x20 // MCP23017 default address
 
 // PSRAM — file buffer for incoming WiFi/serial content & USB drive cache
 // 8 MB on ESP32-S3, set aside a chunk for file operations
@@ -93,36 +91,39 @@
 #define WIFI_AP_MODE    1
 #define HTTP_PORT       80
 
-// Plotter Expression OLED (NHD-2.7-12864, SPI, monochrome)
+// Original Cricut Expression OLED (UG-2864ASYDT01, SSD1325, 4-wire SPI)
+// Driven through a 74AHCT541 buffer on the hardware SPI pins.
 #define OLED_ENABLE      1
-#define OLED_CS         15
-#define OLED_DC          2
-#define OLED_RST         4
-#define OLED_MOSI       16
-#define OLED_SCK        17
+#define OLED_CS         10
+#define OLED_DC          9
+#define OLED_RST        13
+#define OLED_MOSI       11
+#define OLED_SCK        12
+// The display is write-only, but the SPI driver always claims a MISO pin and
+// defaults to GPIO 13 (OLED_RST). Park it on the spare pin instead.
+#define OLED_MISO_UNUSED 3
 
-// Navigation buttons (optional, set to 255 to disable)
-// When KBD_ENABLE=1 the button pins are repurposed for the Plotter keyboard rows.
-#define BTN_UP_PIN      33
-#define BTN_DOWN_PIN    25
-#define BTN_SELECT_PIN  22
-#define BTN_BACK_PIN    21
+// Navigation buttons (optional, 255 = not fitted). The original keyboard
+// replaces them; only used when KBD_ENABLE is 0.
+#define BTN_UP_PIN      255
+#define BTN_DOWN_PIN    255
+#define BTN_SELECT_PIN  255
+#define BTN_BACK_PIN    255
 #define BTN_DEBOUNCE_MS 50
 
 // --- Plotter Expression Keyboard ---
-// 14-pin ribbon cable → shift-register matrix (24 cols × 5 rows).
-// KBD_ROW4 (GPIO 4) shares OLED_RST — it is saved/restored after each scan.
-// Set KBD_ENABLE 0 to disable and recover the button pins.
+// 14-pin connector → shift-register matrix (24 cols × 5 rows), 5 V logic.
+// Outputs go through a 74AHCT541, inputs through a 74HC4050.
 #define KBD_ENABLE       1
-#define KBD_CLK         33    // shift register clock
-#define KBD_DATA        25    // shift register data
-#define KBD_LED_EN      -1    // -1 = not connected (LEDs stay off)
-#define KBD_STOP        37    // GPIO for STOP button (not in keyboard matrix)
-#define KBD_ROW0        36    // ADC1 input-only, row 0 (top)
-#define KBD_ROW1        39    // ADC1 input-only, row 1
-#define KBD_ROW2        22    // shares BTN_SELECT
-#define KBD_ROW3        21    // shares BTN_BACK
-#define KBD_ROW4         4    // shares OLED_RST (restored after scan)
+#define KBD_CLK         14    // shift register clock
+#define KBD_DATA        21    // shift register data
+#define KBD_LED_EN      48    // key backlight enable, active low (-1 = not connected)
+#define KBD_STOP        38    // STOP button (not in keyboard matrix)
+#define KBD_ROW0        39    // row 0 (top)
+#define KBD_ROW1        40
+#define KBD_ROW2        41
+#define KBD_ROW3        42
+#define KBD_ROW4        47    // row 4 (bottom)
 #define KBD_DEBOUNCE_MS 30
 #define KBD_MAX_COLS    24
 #define KBD_MAX_ROWS     5
@@ -130,7 +131,7 @@
 // --- Magnification (SVG zoom) ---
 // Quadrature rotary encoder for adjusting zoom factor.
 #define ENC_A_PIN        18    // encoder channel A
-#define ENC_B_PIN        23    // encoder channel B
+#define ENC_B_PIN        8     // encoder channel B
 #define ZOOM_STEP        0.1f  // zoom change per encoder detent
 #define ZOOM_MIN         0.1f  // minimum zoom (10 %)
 #define ZOOM_MAX         4.0f  // maximum zoom (400 %)
@@ -164,8 +165,8 @@
 
 // --- Plotter Expression UI Emulation ---
 // Buzzer / sound
-#define BUZZER_PIN      -1    // set to GPIO pin for piezo buzzer, -1 to disable
-#define BUZZER_PWM_CH   1
+#define BUZZER_PIN      46    // passive buzzer via transistor, -1 to disable. Boot strap: must be low at reset
+#define BUZZER_PWM_CH   2     // not 1: channels 0 and 1 share a timer, a beep would change the solenoid PWM
 #define BUZZER_PWM_FREQ 2000
 #define BUZZER_PWM_RES  8
 

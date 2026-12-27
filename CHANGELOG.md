@@ -379,13 +379,26 @@ Build number is managed automatically via `scripts/versioning.py`.
 - `Upgrade_Plan.md`: analysis of the old pin map, new ESP32-S3-N16R8 pin map, required measurements and firmware to-do list
 - `Hardware/`: KiCad 10 schematic rev 0.1, project library, PDF and BOM. Connector pinouts for the original machine are provisional
 - Dual ESP32 board footprint for 25.40 mm and 22.86 mm row spacing
+- `src/pin_check.h`: the build fails if a pin in `config.h` is invalid on the ESP32-S3-N16R8 or used twice
 
 ### Changed
 - `README.md` and `USER_MANUAL.md` now describe the new hardware: N16R8 board, 0.9° motors, original SSD1325 display, new GPIO wiring
 - `.gitignore`: KiCad local settings and lock files
+- Pin map in `src/config.h` replaced to match the schematic
+- Display driver: SSD1325 over hardware SPI, rotated 180° (was SSD1322 over software SPI)
+- `platformio.ini`: octal PSRAM and 16 MB flash layout. The first flash must be a serial upload
+- Buzzer enabled on GPIO 46, LEDC channel 2 (channel 1 shares a timer with the solenoid)
+
+### Removed
+- I2C IO expander settings (never used)
+- Keyboard row 4 save/restore, no longer needed because no pin is shared
+
+### Fixed
+- Error beep pattern read past its end marker
+- Key backlight could flash on at startup
 
 ### Known Issues
-- Firmware not updated yet: `src/config.h` still has the old pin map, which cannot work on an ESP32-S3
+- Nothing has been tested on hardware. Keep the solenoid disconnected: there is no duty limit yet
 - See "Pending Firmware Changes" in `README.md`
 
 ---

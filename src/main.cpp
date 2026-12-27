@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "config.h"
+#include "pin_check.h"
 #include "plotter_controller.h"
 
 PlotterController ctrl;

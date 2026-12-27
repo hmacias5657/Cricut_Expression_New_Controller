@@ -796,7 +796,8 @@ void PlotterController::beep(int freq, int duration) {
 
 void PlotterController::beepError() {
     if (!plotter.soundOn) return;
-    beepPatternPtr = (const int[]) BEEP_ERROR_PATTERN;
+    static const int pattern[] = BEEP_ERROR_PATTERN;
+    beepPatternPtr = pattern;
     beepPatternIdx = 0;
     beepNextAt = 0;
     beeping = true;
@@ -816,8 +817,8 @@ void PlotterController::updateBeep() {
                     beepNextAt = beepOffAt + beepPatternPtr[beepPatternIdx];
                     beepPatternIdx++;
                 } else {
+                    // End marker: stay on it so the next pass stops the pattern
                     beepNextAt = beepOffAt;
-                    beepPatternIdx++;
                 }
             } else {
                 beeping = false;

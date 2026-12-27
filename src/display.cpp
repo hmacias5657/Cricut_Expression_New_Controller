@@ -1,8 +1,12 @@
 #include "display.h"
 #include "menu.h"
 #include <string.h>
+#include <SPI.h>
 
 void PlotterDisplay::begin() {
+    // Must run before _u8g2.begin(): U8g2 would otherwise start SPI with the
+    // default MISO (GPIO 13 = OLED_RST) and turn the reset line into an input.
+    SPI.begin(OLED_SCK, OLED_MISO_UNUSED, OLED_MOSI, -1);
     _u8g2.begin();
     _u8g2.setContrast(128);
     _u8g2.clearBuffer();

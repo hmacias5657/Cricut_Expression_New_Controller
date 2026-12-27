@@ -39,7 +39,8 @@ public:
     void drawMenu(PlotterMenu& menu);
 
 private:
-    U8G2_SSD1322_NHD_128X64_F_4W_SW_SPI _u8g2{U8G2_R0, OLED_SCK, OLED_MOSI, OLED_CS, OLED_DC, OLED_RST};
+    // R2 = 180°: the original display is mounted upside down
+    U8G2_SSD1325_NHD_128X64_F_4W_HW_SPI _u8g2{U8G2_R2, OLED_CS, OLED_DC, OLED_RST};
     const char* _state{"IDLE"};
     const char* _ip{""};
     float _x{0}, _y{0};

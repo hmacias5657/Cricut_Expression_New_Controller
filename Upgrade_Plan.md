@@ -1,7 +1,8 @@
 # Upgrade Plan: Original Cricut Expression Display + Prototype Schematic
 
 Status: **APPROVED 2026-12-27.** Schematic rev 0.1 is in `Hardware/`. Waiting for measurements M1–M3 and the connector
-pinouts. No firmware has been changed.
+pinouts. Firmware: pin map, display driver, PSRAM/flash settings and buzzer channel are updated and build; not tested on
+hardware. Key lookup, step generation, steps per mm and the solenoid duty limit are pending.
 
 ## 1. Summary
 
@@ -52,7 +53,9 @@ Display header, 10-pin:
 
 Option B stays as the fallback if M1 shows that your display is not the SSD1325 version.
 
-## 3. Conflicts in the current firmware
+## 3. Conflicts in the original firmware
+
+This section describes the firmware before the pin map update.
 
 ### 3.1 Unusable GPIOs (critical)
 
@@ -129,7 +132,7 @@ idle timeout. This does not affect the schematic.
 | 46 | Buzzer | Out | Boot-strap pin; must stay low at reset, ensured by a pull-down |
 | 19 / 20 | USB D− / D+ | I/O | Fixed |
 | 43 / 44 | UART0 TX / RX | I/O | Programming and serial console |
-| 3 | Spare | – | Boot-strap pin |
+| 3 | Spare | – | Boot-strap pin. The SPI driver parks its unused MISO input here (`OLED_MISO_UNUSED`) |
 | 0, 45 | Do not use | – | Boot-strap pins |
 
 No signal shares a pin. The four optional navigation buttons are dropped, since the original keyboard replaces them.

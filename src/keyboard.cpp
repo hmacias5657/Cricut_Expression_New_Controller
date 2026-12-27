@@ -9,8 +9,9 @@ void PlotterKeyboard::begin() {
     digitalWrite(KBD_DATA, LOW);
 
 #if KBD_LED_EN >= 0
-    pinMode(KBD_LED_EN, OUTPUT);
+    // Set the level first: active low, so the backlight must not flash on
     digitalWrite(KBD_LED_EN, HIGH);
+    pinMode(KBD_LED_EN, OUTPUT);
 #endif
 
     for (int i = 0; i < KBD_MAX_ROWS; i++) {
@@ -52,22 +53,8 @@ uint8_t PlotterKeyboard::readRows() {
     return rows;
 }
 
-void PlotterKeyboard::saveRestoreRow4(bool restore) {
-    if (KBD_ROW4 < 0) return;
-    static bool savedOut = false;
-    static uint8_t savedLevel = HIGH;
-    if (restore) {
-        pinMode(KBD_ROW4, OUTPUT);
-        digitalWrite(KBD_ROW4, savedLevel);
-    } else {
-        savedLevel = digitalRead(KBD_ROW4);
-        pinMode(KBD_ROW4, INPUT_PULLUP);
-    }
-}
-
 int PlotterKeyboard::scan() {
     ledsOff();
-    saveRestoreRow4(false);
 
     // Load pattern: column 0 LOW (selected), columns 1-23 HIGH (deselected)
     writeCols(0xFFFFFEUL);
@@ -82,7 +69,6 @@ int PlotterKeyboard::scan() {
         delayMicroseconds(1);
     }
 
-    saveRestoreRow4(true);
     writeCols((~_leds) & 0xFFFFFFUL);
     ledsOn();
 

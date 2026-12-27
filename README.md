@@ -5,7 +5,7 @@ stepper motors with TMC2209 drivers and S-curve jerk-limited motion, controls so
 pressure via MOSFET PWM, accepts G-code/HPGL/SVG over USB serial, USB flash drive, or
 Wi-Fi upload, hosts a Wi-Fi WebSocket control interface, and emulates the original
 machine UI on a 128×64 OLED display with the original membrane keyboard.
-**Beware: not tested with hardware yet.** The firmware pin map does not match the new schematic yet; see [Hardware](#hardware).
+**Beware: not tested with hardware yet.** The pin map matches the new schematic, but other firmware changes are pending; see [Pending Firmware Changes](#pending-firmware-changes).
 
 ## Features
 
@@ -101,9 +101,8 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
 The schematic, PDF and parts list are in [`Hardware/`](Hardware/). Design reasons, open measurements and the firmware
 to-do list are in [`Upgrade_Plan.md`](Upgrade_Plan.md).
 
-> **Firmware not updated yet.** The tables below describe the new schematic. `src/config.h` still has the old pin map,
-> which cannot work on an ESP32-S3 (11 of its GPIOs do not exist or are used by flash/PSRAM). Do not run the current
-> firmware on this hardware until the pin map is updated.
+> **Not tested on hardware.** `src/config.h` matches the tables below, and `src/pin_check.h` stops the build if a pin is
+> invalid or used twice. Keep the solenoid disconnected until the duty limit is added.
 
 ## Wiring
 
@@ -161,6 +160,9 @@ straight to the ESP32. See `src/keyboard.h` for the key map. `KBD_ENABLE 0` in `
 ~/.platformio/penv/bin/pio device monitor
 ```
 
+**First flash of this version:** use a serial upload (`pio run -t upload`). The partition table changed from 8 MB to
+16 MB, and a USB flash drive update cannot change it.
+
 Each successful build produces a versioned binary `firmware_v{VER}_b{BUILD}.bin`
 in `.pio/build/esp32s3dev/` — the build number auto-increments.
 
@@ -179,8 +181,8 @@ Edit `src/config.h`:
 - `STEP_PER_MM` — steps per mm. Currently 80; the 0.9° motors at 1/16 microstepping need about 126 (estimate, calibrate)
 - `X_MAX_MM` / `Y_MAX_MM` — build area limits (default 304.8 / 609.6 mm for Cricut Expression)
 - `MAX_FEEDRATE` / `ACCELERATION` — motion constraints
-- `BUZZER_PIN` — set to a GPIO for piezo buzzer beeps
-- `KBD_STOP` — set to a GPIO for the dedicated STOP button
+- `BUZZER_PIN` — buzzer output (GPIO 46), −1 to disable
+- `KBD_STOP` — dedicated STOP button input (GPIO 38)
 - `WIFI_SSID` / `WIFI_PASS` — AP credentials (editable from UI, saved to NVS)
 - `ENC_A_PIN` / `ENC_B_PIN` — quadrature encoder for zoom control
 - `HPGL_UNITS_PER_MM` / `HPGL_PEN_PRESSURE` — HPGL scaling and pen mapping
@@ -190,7 +192,7 @@ Edit `src/config.h`:
 
 | Macro              | Default | Description                    |
 |--------------------|---------|--------------------------------|
-| `BUZZER_PIN`       | -1      | Piezo buzzer GPIO (−1 = off)  |
+| `BUZZER_PIN`       | 46      | Passive buzzer GPIO (−1 = off) |
 | `SIZE_MIN_INCHES`  | 0.25    | Size dial minimum (inches)     |
 | `SIZE_MAX_INCHES`  | 11.5    | Size dial maximum (inches)     |
 | `MAT_W_MM`         | 304.8   | Mat width (12″)                |
@@ -294,8 +296,7 @@ be measured and a duty limit added to the firmware first.
 The original display is documented as a UG-2864ASYDT01 (SSD1325, 128×64, yellow on black, 4-wire SPI, 4 MHz maximum),
 mounted upside down. The ESP32 drives it directly through a 5 V buffer; no Arduino is needed.
 
-The firmware still uses the U8g2 driver for the SSD1322 over software SPI. It must change to
-`U8G2_SSD1325_NHD_128X64_F_4W_HW_SPI` with 180° rotation (`U8G2_R2`). Refresh rate is 4 Hz in status mode; the menu system
+The firmware uses the U8g2 driver `U8G2_SSD1325_NHD_128X64_F_4W_HW_SPI` over hardware SPI, rotated 180° (`U8G2_R2`). Refresh rate is 4 Hz in status mode; the menu system
 draws at its own pace.
 
 ## Dual-Core Architecture
@@ -357,11 +358,6 @@ User-unit scaling via `SC`/`IP` is applied automatically when present in the fil
 
 | Item | Now in the code | Needed for the new hardware |
 |------|-----------------|-----------------------------|
-| Pin map (`src/config.h`) | Old map, unusable on the ESP32-S3 | [Wiring](#wiring) table |
-| Display driver | SSD1322, software SPI | SSD1325, hardware SPI, rotated 180° |
-| PSRAM (`platformio.ini`) | Builds in quad mode | `board_build.arduino.memory_type = qio_opi` |
-| Flash size | 8 MB | 16 MB, `default_16MB.csv` |
-| Buzzer | Disabled, LEDC channel 1 | GPIO 46, LEDC channel 2 (channel 1 shares the solenoid timer) |
 | `STEP_PER_MM` | 80 | About 126, then calibrate |
 | Solenoid | Up to 100% duty | Duty limit from the measured resistance |
 | Letter and digit keys | Wrong characters | Lookup table |
@@ -386,7 +382,7 @@ Details are in [`Upgrade_Plan.md`](Upgrade_Plan.md), section 3.
 │   ├── psram_buffer.h/cpp  PSRAM file buffer (4 MB pool, overflow error)
 │   ├── svg_parser.h/cpp    SVG → G-code converter (paths + primitives + transforms)
 │   ├── wifi_server.h/cpp   Async web server + WebSocket
-│   ├── display.h/cpp       OLED (SSD1322 driver, SSD1325 pending) — Plotter status view + menu + error + FW progress
+│   ├── display.h/cpp       OLED (SSD1325 driver) — Plotter status view + menu + error + FW progress
 │   └── menu.h/cpp          Plotter-style menu (Browse USB [dir nav], Settings [NVS], About, FW confirm)
 ├── scripts/
 │   └── versioning.py       PlatformIO extra script: auto build number + versioned bin
