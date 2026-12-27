@@ -93,7 +93,7 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
 | Part | Used |
 |------|------|
 | Controller | ESP32-S3-N16R8 development board (16 MB flash, 8 MB octal PSRAM) |
-| Motors | 0.9° NEMA 17, X and Y |
+| Motors | 42HD4027-01, 1.8° NEMA 17, 1.5 A per phase, X and Y |
 | Drivers | TMC2209 plug-in modules, 1/16 microstepping |
 | Display | Original Cricut Expression OLED: UG-2864ASYDT01, 128×64, SSD1325, 4-wire SPI (to be confirmed) |
 | Keyboard | Original Cricut Expression membrane keyboard |
@@ -181,7 +181,7 @@ plotter's network can control the machine.
 
 Edit `src/config.h`:
 
-- `STEP_PER_MM` — steps per mm. Currently 80; the 0.9° motors at 1/16 microstepping need about 126 (estimate, calibrate)
+- `STEP_PER_MM` — steps per mm. 63 is an estimate for the 1.8° motors at 1/16 microstepping; calibrate it on the machine
 - `X_MAX_MM` / `Y_MAX_MM` — build area limits (default 304.8 / 609.6 mm for Cricut Expression)
 - `MAX_FEEDRATE` / `ACCELERATION` — motion constraints
 - `BUZZER_PIN` — buzzer output (GPIO 46), −1 to disable
@@ -363,7 +363,7 @@ User-unit scaling via `SC`/`IP` is applied automatically when present in the fil
 
 | Item | Now in the code | Needed for the new hardware |
 |------|-----------------|-----------------------------|
-| `STEP_PER_MM` | 80 | About 126, then calibrate |
+| `STEP_PER_MM` | 63, estimated | Calibrate with a measured line |
 | Solenoid | Up to 100% duty | Duty limit from the measured resistance |
 
 Details are in [`Upgrade_Plan.md`](Upgrade_Plan.md), section 3.

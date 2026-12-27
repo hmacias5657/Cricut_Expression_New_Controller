@@ -385,7 +385,7 @@ Build number is managed automatically via `scripts/versioning.py`.
 - `$cut` command, `G20`/`G21` units and `M30`
 
 ### Changed
-- `README.md` and `USER_MANUAL.md` now describe the new hardware: N16R8 board, 0.9° motors, original SSD1325 display, new GPIO wiring
+- `README.md` and `USER_MANUAL.md` now describe the new hardware: N16R8 board, 1.8° motors (42HD4027-01), original SSD1325 display, new GPIO wiring
 - `.gitignore`: KiCad local settings and lock files
 - Pin map in `src/config.h` replaced to match the schematic
 - Display driver: SSD1325 over hardware SPI, rotated 180° (was SSD1322 over software SPI)
@@ -398,6 +398,7 @@ Build number is managed automatically via `scripts/versioning.py`.
 - STOP and pause lift the blade; CUT continues a paused job; the file stays loaded after a job
 - Size, layout modes and copies apply to files, not to typed commands
 - Serial answers `ok` for every accepted line
+- `STEP_PER_MM` is 63 (was 80), estimated for the 1.8° motors at 1/16 microstepping. Needs calibration
 - Buzzer enabled on GPIO 46, LEDC channel 2 (channel 1 shares a timer with the solenoid)
 
 ### Removed

@@ -6,7 +6,7 @@ This firmware replaces the original control board with an ESP32-S3,
 adding USB flash drive support, SVG parsing, Wi-Fi control, and a quad-encoder zoom
 while retaining the original membrane keyboard and OLED display.
 
-**Hardware**: ESP32-S3-N16R8 board (16 MB flash, 8 MB PSRAM), 0.9° NEMA 17 motors with
+**Hardware**: ESP32-S3-N16R8 board (16 MB flash, 8 MB PSRAM), 1.8° NEMA 17 motors with
 TMC2209 driver modules, original 128×64 OLED (SSD1325, to be confirmed) and original
 keyboard. Size encoder on GPIO 18/8, speed dial on GPIO 2, pressure dial on GPIO 1,
 endstop on GPIO 17. See the schematic in `Hardware/` and the wiring table in `README.md`.
@@ -227,7 +227,7 @@ build number auto-increments on every successful compilation via
 |-----------|---------|-------------|
 | `X_MAX_MM` | 304.8 | Maximum X travel (mm) — Cricut Expression 12″ gantry |
 | `Y_MAX_MM` | 609.6 | Maximum Y travel (mm) — Cricut Expression 24″ travel |
-| `STEP_PER_MM` | 80.0 | Steps per mm. Must change to about 126 for the 0.9° motors (see §4.3) |
+| `STEP_PER_MM` | 63.0 | Steps per mm. Estimated for the 1.8° motors; calibrate it (see §4.3) |
 | `MAX_FEEDRATE` | 3000.0 | Maximum feed rate (mm/min) |
 | `ACCELERATION` | 800.0 | Acceleration (mm/s²) |
 | `DEFAULT_FEED` | 1000.0 | Default cutting feed (mm/min) |
@@ -254,7 +254,7 @@ Edit `src/config.h` and change the relevant `#define` values:
 // Motion parameters (mm)
 #define X_MAX_MM      304.8f    // 12" — Cricut Expression gantry width
 #define Y_MAX_MM      609.6f    // 24" — Cricut Expression max travel
-#define STEP_PER_MM   80.0f
+#define STEP_PER_MM   63.0f
 #define MAX_FEEDRATE  3000.0f
 #define ACCELERATION  800.0f
 #define DEFAULT_FEED  1000.0f
@@ -268,14 +268,14 @@ Edit `src/config.h` and change the relevant `#define` values:
 STEP_PER_MM = (motor_steps_per_rev × microsteps) / (belt_pitch_mm × pulley_teeth)
 ```
 
-Example for 0.9° motors (400 steps/rev), 1/16 microstepping, 2 mm belt pitch,
+Example for 1.8° motors (200 steps/rev), 1/16 microstepping, 2 mm belt pitch,
 20-tooth pulley:
 
 ```
-(400 × 16) / (2 × 20) = 160 steps/mm
+(200 × 16) / (2 × 20) = 80 steps/mm
 ```
 
-For this machine the estimate is about **126 steps/mm**: 0.9° motors at 1/16 microstepping,
+For this machine the estimate is about **63 steps/mm**: 1.8° motors at 1/16 microstepping,
 assuming the original pulleys and gearing. It comes from the original firmware's 400 steps/inch,
 so confirm it by cutting or drawing a known length:
 

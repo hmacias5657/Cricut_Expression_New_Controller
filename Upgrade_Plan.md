@@ -2,7 +2,8 @@
 
 Status: **APPROVED 2026-12-27.** Schematic rev 0.1 is in `Hardware/`. Waiting for measurements M1–M3 and the connector
 pinouts. Firmware: pin map, display driver, PSRAM/flash settings and buzzer channel are updated and build; not tested on
-hardware. The key lookup and step generation are also fixed. Steps per mm and the solenoid duty limit are pending.
+hardware. The key lookup and step generation are also fixed. Steps per mm is set to
+the estimate of 63 and needs calibration. The solenoid duty limit is pending.
 
 ## 1. Summary
 
@@ -98,11 +99,11 @@ types "B" and the digits never register. This affects text entry and the Wi-Fi e
 
 ### 3.4 Motion problems to fix before cutting (fixed)
 
-Found by reading `src/stepper.cpp`; not yet tested on hardware. The 0.9° motors make the first two more important.
+Found by reading `src/stepper.cpp`; not yet tested on hardware. Step rates below are for 1.8° motors at 1/16.
 
 | # | Problem | Effect |
 |---|---|---|
-| 1 | Steps are generated in a task that runs once per millisecond, so they come in bursts instead of evenly spaced | Rough motion and possible stalls. At 126 steps/mm and 50 mm/s the motor needs about 6,300 even steps/s, but bursts can reach about 18,000/s. |
+| 1 | Steps are generated in a task that runs once per millisecond, so they come in bursts instead of evenly spaced | Rough motion and possible stalls. At 63 steps/mm and 50 mm/s the motor needs about 3,150 even steps/s, but bursts can reach about 18,000/s. |
 | 2 | When a move's time runs out, the position is set to the target even if some steps were never sent | Position error that builds up unnoticed |
 | 3 | The motors are switched off after every move or queue of moves | The carriage or mat can shift between cuts |
 
@@ -162,12 +163,14 @@ Keyboard connector, from FreeExpression `keypad.c`: 1 GND, 2 Vcc, 3 STOP, 4 ROW4
 
 ### Design cautions
 
-- **Motors:** the installed 0.9° NEMA 17s are kept. I assume 4-wire bipolar, which suits the TMC2209 directly. The
-  current limit must be set from the motor's rated current.
+- **Motors:** the installed NEMA 17s are kept. Their label reads 42HD4027-01: 2-phase bipolar, **1.8°**, 1.5 A per phase,
+  about 0.40–0.45 N·m (they were sold as 0.9°). They suit the TMC2209 directly. Start with the module current at about
+  0.8 A RMS and raise it only if steps are lost; do not exceed the rating of the motor or the module.
 - **Steps per mm:** the original firmware used about 400 steps/inch at quarter-stepping. Assuming 1.8° original motors
-  and unchanged pulleys and gearing, 0.9° motors at 1/16 step give about **126 steps/mm** (about 0.008 mm per
-  microstep), not the configured 80. With 80, parts would come out at about 63% of size. Confirm by calibration.
-- **Homing:** at 126 steps/mm the full 304.8 mm travel takes about 38,400 steps, within the 50,000-step limit.
+  and unchanged pulleys and gearing, 1.8° motors at 1/16 step give about **63 steps/mm** (about 0.016 mm per
+  microstep). The firmware is now set to 63 (it was 80, which would give parts about 27% too large). Confirm by
+  calibration.
+- **Homing:** at 63 steps/mm the full 304.8 mm travel takes about 19,200 steps, within the 50,000-step limit.
 - **Solenoid:** FreeExpression describes 12 V drive, but the supply is about 18 V. The firmware's 100% setting could
   overheat the coil, so a duty limit is needed once its resistance is known.
 - **STOP is handled in software only.** Keep the power switch within reach during first tests.
@@ -223,7 +226,7 @@ The schematic can be drawn first, but **do not connect the display or motors unt
 |---|---|---|
 | M1 | Display board: photos of both sides, part markings, and pin 1/pin 2 continuity to GND/Vcc. If the original board still works, the voltage on pin 2 and the high level on pins 3, 4, 5, 8 and 9. | Confirms controller, pinout and 5 V. If it is a 3.3 V interface, the OLED lines bypass the 5 V buffer. |
 | M2 | Photos and pin pitch of the display, keyboard, dial, motor and solenoid connectors. Whether the size dial is a pot or an encoder (both exist). | Connector choice and wiring |
-| M3 | Adapter voltage and polarity, motor part number (or wire count, rated current and winding resistance), solenoid resistance | Protection, current limits, solenoid duty limit |
+| M3 | Adapter voltage and polarity, solenoid resistance. **Motor done:** 42HD4027-01, 1.8°, 1.5 A | Protection, current limits, solenoid duty limit |
 | M4 | **Done:** ESP32 board pin labels match the schematic; row spacing 25.40 mm | N16R8 boards come from several makers; confirms pin order |
 
 ## 8. Work sequence
@@ -240,7 +243,7 @@ The schematic can be drawn first, but **do not connect the display or motors unt
 | # | Question | Status |
 |---|---|---|
 | D1 | Drive the display directly, without the Arduino? | **Decided:** yes, option A |
-| D2 | Motors | **Decided:** keep the installed 0.9° NEMA 17s |
+| D2 | Motors | **Decided:** keep the installed NEMA 17s (42HD4027-01, 1.8°) |
 | D3 | Controller board | **Decided:** ESP32-S3-N16R8; pin map unchanged |
 | D4 | Motor drivers | **Decided:** TMC2209 on through-hole modules |
 | D5 | PCB layout | **Decided:** none until the connectors are confirmed |

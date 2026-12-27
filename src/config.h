@@ -65,7 +65,7 @@
 // Motion parameters (mm)
 #define X_MAX_MM      304.8f    // 12" — full gantry width for Cricut Expression
 #define Y_MAX_MM      609.6f    // 24" — full travel for 12×24" mat
-#define STEP_PER_MM   80.0f       // depends on belt/pulley/pitch
+#define STEP_PER_MM   63.0f       // estimate for 1.8° motors at 1/16 microstepping; calibrate on the machine
 #define MAX_FEEDRATE  3000.0f     // mm/min
 #define ACCELERATION  800.0f      // mm/s^2
 #define JERK          8000.0f     // mm/s³ — S-curve jerk rate
@@ -76,7 +76,7 @@
 #define STEP_PULSE_US  2          // step pulse width (microseconds)
 
 #define MIN_STEP_US    25         // shortest time between steps (microseconds)
-#define STEP_BUFFER    512        // steps timed in advance (power of two); 512 = 128 ms at 50 mm/s and 80 steps/mm
+#define STEP_BUFFER    512        // steps timed in advance (power of two); 512 = 162 ms at 50 mm/s and 63 steps/mm
 #define MOTOR_IDLE_TIMEOUT_MS 60000  // motors stay powered this long after the last activity
 #define HOMING_MIN_STEP_US 50     // minimum step period during homing (µs)
 
