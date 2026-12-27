@@ -1,0 +1,38 @@
+{
+  "meta": {
+    "filename": "C_Cut_E-plotter.kicad_pro",
+    "version": 3
+  },
+  "schematic": {
+    "legacy_lib_dir": "",
+    "legacy_lib_list": []
+  },
+  "sheets": [
+    [
+      "fb02536d-6b27-54c0-a947-7bfdc52645a0",
+      "Root"
+    ],
+    [
+      "b8c6a2fe-c83d-5bbf-9c31-ecea7ba91d58",
+      "Power"
+    ],
+    [
+      "7edc8eb8-b576-5b4f-8eed-f4743e4511d0",
+      "Controller"
+    ],
+    [
+      "e4340de3-0db9-5564-bc76-57fe68fb0ce3",
+      "Display and keyboard"
+    ],
+    [
+      "1a2ad2ee-1533-50dd-9d83-72da08f87f07",
+      "Motion"
+    ],
+    [
+      "a749b880-114c-58fd-86af-a9647e76e6af",
+      "Controls"
+    ]
+  ],
+  "boards": [],
+  "text_variables": {}
+}

@@ -1,0 +1,852 @@
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "fb02536d-6b27-54c0-a947-7bfdc52645a0")
+	(paper "A3")
+	(title_block
+		(title "C_Cut_E-plotter controller: overview")
+		(date "2026-12-27")
+		(rev "0.1 prototype")
+		(comment 1 "Original-machine connector pinouts are PROVISIONAL")
+		(comment 2 "See Upgrade_Plan.md, sections 4, 5 and 7")
+	)
+	(lib_symbols)
+	(text "Cricut Expression controller replacement  -  prototype schematic"
+		(exclude_from_sim no)
+		(at 20.32 17.78 0)
+		(effects
+			(font
+				(size 3 3)
+				(bold yes)
+			)
+			(justify left top)
+		)
+		(uuid "ce784163-7adc-5946-9806-33ce98c59fee")
+	)
+	(text "18 V input, protection, 5\nV supply"
+		(exclude_from_sim no)
+		(at 23.368 53.34 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "50fb1921-5fe9-512b-9316-d6e8c4fb1e0c")
+	)
+	(text "ESP32-S3 board, USB drive\nport"
+		(exclude_from_sim no)
+		(at 84.328 53.34 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "74d4096a-f142-5451-a7a1-a8807316fbd5")
+	)
+	(text "5 V buffers, OLED and\nkeyboard connectors"
+		(exclude_from_sim no)
+		(at 145.288 53.34 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "3433f1b0-c42d-51af-b23b-7789309d08f0")
+	)
+	(text "TMC2209 modules, endstop,\nsolenoid"
+		(exclude_from_sim no)
+		(at 23.368 96.52 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "984698c5-1288-54d3-9867-757732957696")
+	)
+	(text "Speed, pressure, size\ndials, buzzer"
+		(exclude_from_sim no)
+		(at 84.328 96.52 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "b629d897-6f86-50ab-971a-282cb4e0a44d")
+	)
+	(text "Sheets are linked by global labels: the same signal name means the same net on every sheet.\nA suffix of _5V marks the 5 V side of a buffer; _N marks active-low signals."
+		(exclude_from_sim no)
+		(at 20.32 129.54 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "a3df4482-06a2-5b1f-8f5c-a593723a6c2d")
+	)
+	(text "BEFORE CONNECTING ANYTHING FROM THE ORIGINAL MACHINE"
+		(exclude_from_sim no)
+		(at 20.32 152.4 0)
+		(effects
+			(font
+				(size 2 2)
+				(bold yes)
+			)
+			(justify left top)
+		)
+		(uuid "6cb7bbde-f45a-55ca-86f9-caa97fba888c")
+	)
+	(text "M1  Display: confirm connector pinout and supply voltage. JP2 stays open until then.\nM2  Keyboard, dials, encoder, endstop, motors, solenoid, USB opening: confirm pinouts and connector types.\nM3  Adapter voltage and polarity, motor rated current, solenoid resistance.\nM4  DONE: ESP32 board pin labels match, row spacing 25.40 mm.\n\nTo correct a connector: move the labels at that connector. Nothing else needs redrawing.\nNo PCB is planned until these are confirmed."
+		(exclude_from_sim no)
+		(at 20.32 162.56 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "6a867293-efa8-56d3-a56e-3e8e9e7ab154")
+	)
+	(text "GPIO MAP"
+		(exclude_from_sim no)
+		(at 223.52 35.56 0)
+		(effects
+			(font
+				(size 2 2)
+				(bold yes)
+			)
+			(justify left top)
+		)
+		(uuid "51d8af26-3724-5f9f-838f-e2b6666da65b")
+	)
+	(text "GPIO"
+		(exclude_from_sim no)
+		(at 223.52 45.72 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+				(bold yes)
+			)
+			(justify left top)
+		)
+		(uuid "4f4bb7f8-7006-5a65-815a-925ffb2eedbf")
+	)
+	(text "Signal"
+		(exclude_from_sim no)
+		(at 243.84 45.72 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+				(bold yes)
+			)
+			(justify left top)
+		)
+		(uuid "5f80b2db-78d4-5ceb-9fd0-8e28ec434bad")
+	)
+	(text "1"
+		(exclude_from_sim no)
+		(at 223.52 49.784 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "5f414514-6f52-53bd-9c2a-cb3990f27551")
+	)
+	(text "Pressure dial (ADC)"
+		(exclude_from_sim no)
+		(at 243.84 49.784 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "7cf33f90-9dec-5478-a857-6887c141d452")
+	)
+	(text "2"
+		(exclude_from_sim no)
+		(at 223.52 53.848 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "162eb8ec-9963-578e-8818-e878316cc0c8")
+	)
+	(text "Speed dial (ADC)"
+		(exclude_from_sim no)
+		(at 243.84 53.848 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "8ca98206-893c-592a-888a-26237973036f")
+	)
+	(text "4, 5"
+		(exclude_from_sim no)
+		(at 223.52 57.912 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "dae27ebf-c240-525a-8a0d-32bac3131310")
+	)
+	(text "X STEP, X DIR"
+		(exclude_from_sim no)
+		(at 243.84 57.912 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "8e47581b-7bcc-5e84-80ce-0f128e4b84bf")
+	)
+	(text "6, 7"
+		(exclude_from_sim no)
+		(at 223.52 61.976 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "18940160-678d-5a60-8fd4-085bc1ed0943")
+	)
+	(text "Y STEP, Y DIR"
+		(exclude_from_sim no)
+		(at 243.84 61.976 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "f18d411d-c56b-588b-9a32-70817cbff48b")
+	)
+	(text "15"
+		(exclude_from_sim no)
+		(at 223.52 66.04 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "b46d584f-933f-5036-9c3c-b25930f48f22")
+	)
+	(text "Motor driver enable (active low)"
+		(exclude_from_sim no)
+		(at 243.84 66.04 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "d32f42b9-5ebb-5994-8854-f0e4f0088fe4")
+	)
+	(text "16"
+		(exclude_from_sim no)
+		(at 223.52 70.104 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "9a538fe2-7fc0-54c4-875a-4fe54dca23a4")
+	)
+	(text "Solenoid PWM"
+		(exclude_from_sim no)
+		(at 243.84 70.104 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "3f42a876-079f-5164-b384-974fd5de56be")
+	)
+	(text "17"
+		(exclude_from_sim no)
+		(at 223.52 74.168 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "f9085f14-04de-5b27-9944-bda06952b810")
+	)
+	(text "Endstop"
+		(exclude_from_sim no)
+		(at 243.84 74.168 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "80d6b3f8-ca48-5e00-ad87-97d5b44b7edf")
+	)
+	(text "18, 8"
+		(exclude_from_sim no)
+		(at 223.52 78.232 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "1b98aa2e-d2ae-5594-81d3-7b18871f5309")
+	)
+	(text "Encoder A, B"
+		(exclude_from_sim no)
+		(at 243.84 78.232 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "4c8d3c06-d017-5729-b6a9-ff850c8a529d")
+	)
+	(text "9"
+		(exclude_from_sim no)
+		(at 223.52 82.296 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "75d87996-19a5-5e71-b71f-4b26cf1a16f0")
+	)
+	(text "OLED D/C"
+		(exclude_from_sim no)
+		(at 243.84 82.296 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "48943b78-2c6b-5332-a1d2-f4fcf554cc69")
+	)
+	(text "10"
+		(exclude_from_sim no)
+		(at 223.52 86.36 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "dfe55c3e-6a39-57ba-ba53-49ce84e2f8cf")
+	)
+	(text "OLED CS"
+		(exclude_from_sim no)
+		(at 243.84 86.36 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "7047f62f-4ada-567d-88e0-1bcd0fbf79d6")
+	)
+	(text "11"
+		(exclude_from_sim no)
+		(at 223.52 90.424 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "3dedf9a1-bbc1-5d22-b24e-b4e99f55da61")
+	)
+	(text "OLED MOSI"
+		(exclude_from_sim no)
+		(at 243.84 90.424 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "e9690040-a75e-52df-839b-639f4f7e20cf")
+	)
+	(text "12"
+		(exclude_from_sim no)
+		(at 223.52 94.488 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "0706fe19-4c39-57aa-863f-ac6038c1c716")
+	)
+	(text "OLED SCK"
+		(exclude_from_sim no)
+		(at 243.84 94.488 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "ff98a982-57d2-5f09-b03d-11ffeacbc3bb")
+	)
+	(text "13"
+		(exclude_from_sim no)
+		(at 223.52 98.552 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "19a0ba57-ead1-5d3f-bed1-f7bfa6a9041f")
+	)
+	(text "OLED reset"
+		(exclude_from_sim no)
+		(at 243.84 98.552 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "12f39629-2691-504d-bf7e-7af0e6ff4b51")
+	)
+	(text "14"
+		(exclude_from_sim no)
+		(at 223.52 102.616 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "31737859-c0dd-5d28-9bb6-93cb11b0659a")
+	)
+	(text "Keyboard clock"
+		(exclude_from_sim no)
+		(at 243.84 102.616 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "6e402e06-cc8c-5a5f-9742-b4e5d4469931")
+	)
+	(text "21"
+		(exclude_from_sim no)
+		(at 223.52 106.68 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "3614d352-125a-5e2b-b03f-b96b278625ac")
+	)
+	(text "Keyboard data"
+		(exclude_from_sim no)
+		(at 243.84 106.68 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "6ce8fee3-2558-549b-92d7-67d23774ca12")
+	)
+	(text "48"
+		(exclude_from_sim no)
+		(at 223.52 110.744 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "2269ac7a-eb36-5d83-b88d-97cc77e4e21c")
+	)
+	(text "Keyboard backlight enable (active low)"
+		(exclude_from_sim no)
+		(at 243.84 110.744 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "16d2b112-89af-58ee-9d10-aa55be36db77")
+	)
+	(text "39-42"
+		(exclude_from_sim no)
+		(at 223.52 114.808 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "9e56b4d4-6233-51e3-8dfe-0dfbbaadcbf3")
+	)
+	(text "Keyboard rows 0-3"
+		(exclude_from_sim no)
+		(at 243.84 114.808 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "e2e10d80-0129-5f5f-92d9-e5e51ed1068c")
+	)
+	(text "47"
+		(exclude_from_sim no)
+		(at 223.52 118.872 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "d0a276d8-83bc-5222-927f-32dec18c0ad9")
+	)
+	(text "Keyboard row 4"
+		(exclude_from_sim no)
+		(at 243.84 118.872 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "75ff537b-2784-58ab-bc30-b5e06d617acd")
+	)
+	(text "38"
+		(exclude_from_sim no)
+		(at 223.52 122.936 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "9a978c65-e30b-5e2d-8912-170d6f8d24b7")
+	)
+	(text "STOP key"
+		(exclude_from_sim no)
+		(at 243.84 122.936 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "9c519c57-41a8-51f1-a968-c893e57ad5f0")
+	)
+	(text "46"
+		(exclude_from_sim no)
+		(at 223.52 127 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "82e43372-b02a-5808-a353-82ba60e4c783")
+	)
+	(text "Buzzer"
+		(exclude_from_sim no)
+		(at 243.84 127 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "912d58dc-85a4-5b4c-bf82-a7645d70258c")
+	)
+	(text "19, 20"
+		(exclude_from_sim no)
+		(at 223.52 131.064 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "bf9b5ec6-ab98-50c9-8423-98ffd6dbf9fc")
+	)
+	(text "USB D-, D+"
+		(exclude_from_sim no)
+		(at 243.84 131.064 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "c7272ee6-7ce3-589b-bd81-669a483daf7b")
+	)
+	(text "3"
+		(exclude_from_sim no)
+		(at 223.52 135.128 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "30e89e45-c3d7-5136-9448-92877806d0b2")
+	)
+	(text "Spare (TP5)"
+		(exclude_from_sim no)
+		(at 243.84 135.128 0)
+		(effects
+			(font
+				(size 1.5 1.5)
+			)
+			(justify left top)
+		)
+		(uuid "94955950-fb28-5808-9d51-810e5150b4d0")
+	)
+	(sheet
+		(at 20.32 45.72)
+		(size 50.8 22.86)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "b8c6a2fe-c83d-5bbf-9c31-ecea7ba91d58")
+		(property "Sheetname" "Power"
+			(at 20.32 45.02 0)
+			(effects
+				(font
+					(size 1.6 1.6)
+					(bold yes)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "power.kicad_sch"
+			(at 20.32 69.18 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "C_Cut_E-plotter"
+				(path "/fb02536d-6b27-54c0-a947-7bfdc52645a0"
+					(page "2")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 81.28 45.72)
+		(size 50.8 22.86)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "7edc8eb8-b576-5b4f-8eed-f4743e4511d0")
+		(property "Sheetname" "Controller"
+			(at 81.28 45.02 0)
+			(effects
+				(font
+					(size 1.6 1.6)
+					(bold yes)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "controller.kicad_sch"
+			(at 81.28 69.18 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "C_Cut_E-plotter"
+				(path "/fb02536d-6b27-54c0-a947-7bfdc52645a0"
+					(page "3")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 142.24 45.72)
+		(size 50.8 22.86)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "e4340de3-0db9-5564-bc76-57fe68fb0ce3")
+		(property "Sheetname" "Display and keyboard"
+			(at 142.24 45.02 0)
+			(effects
+				(font
+					(size 1.6 1.6)
+					(bold yes)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "display_keyboard.kicad_sch"
+			(at 142.24 69.18 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "C_Cut_E-plotter"
+				(path "/fb02536d-6b27-54c0-a947-7bfdc52645a0"
+					(page "4")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 20.32 88.9)
+		(size 50.8 22.86)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "1a2ad2ee-1533-50dd-9d83-72da08f87f07")
+		(property "Sheetname" "Motion"
+			(at 20.32 88.2 0)
+			(effects
+				(font
+					(size 1.6 1.6)
+					(bold yes)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "motion.kicad_sch"
+			(at 20.32 112.36 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "C_Cut_E-plotter"
+				(path "/fb02536d-6b27-54c0-a947-7bfdc52645a0"
+					(page "5")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 81.28 88.9)
+		(size 50.8 22.86)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "a749b880-114c-58fd-86af-a9647e76e6af")
+		(property "Sheetname" "Controls"
+			(at 81.28 88.2 0)
+			(effects
+				(font
+					(size 1.6 1.6)
+					(bold yes)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "controls.kicad_sch"
+			(at 81.28 112.36 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "C_Cut_E-plotter"
+				(path "/fb02536d-6b27-54c0-a947-7bfdc52645a0"
+					(page "6")
+				)
+			)
+		)
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+	(embedded_fonts no)
+)
