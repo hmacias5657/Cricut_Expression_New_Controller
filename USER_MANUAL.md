@@ -131,6 +131,8 @@ When editing a text field inside the WiFi settings menu, keys behave differently
 | Key | Action |
 |-----|--------|
 | A–Z | Append letter (upper/lower per shift state) |
+| SHIFT | Next letter is lowercase |
+| SHIFT LOCK (CUT+SHIFT) | Toggle lowercase on/off |
 | 0–9 | Append digit |
 | SPACE | Append space |
 | MINUS (–) | Append hyphen |

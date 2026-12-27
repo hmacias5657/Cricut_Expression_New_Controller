@@ -397,6 +397,7 @@ Build number is managed automatically via `scripts/versioning.py`.
 - Error beep pattern read past its end marker
 - Key backlight could flash on at startup
 - Letter keys typed the wrong letters and digit keys did nothing
+- SHIFT and SHIFT LOCK were ignored in the menu text editor, e.g. when typing a Wi-Fi password
 - Typing a 32nd on-screen character wrote one byte past the text buffer
 
 ### Known Issues

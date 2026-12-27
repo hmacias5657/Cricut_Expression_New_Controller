@@ -973,6 +973,14 @@ void PlotterController::handlePlotterKey(int key) {
             this->display.showMenu(this->menuActive);
             if (this->menuActive) this->menu.begin();
             return;
+        case KEY_SHIFT:
+        case KEY_CUT_SHIFTLOCK: {
+            int mode = (key == KEY_SHIFT) ? 1 : 2;
+            this->shiftMode = (this->shiftMode == mode) ? 0 : mode;
+            this->plotter.shiftState = this->shiftMode;
+            this->plotter.shiftLock = (this->shiftMode == 2);
+            return;
+        }
         default:
             break;
     }
@@ -1033,16 +1041,6 @@ void PlotterController::handlePlotterKey(int key) {
             this->plotter.bladeY += 1.0f; break;
         case KEY_MOVEDNRIGHT:
             this->plotter.bladeX += 1.0f; this->plotter.bladeY += 1.0f; break;
-
-        case KEY_SHIFT:
-            this->shiftMode = (this->shiftMode == 1) ? 0 : 1;
-            this->plotter.shiftState = this->shiftMode;
-            break;
-        case KEY_CUT_SHIFTLOCK:
-            this->shiftMode = (this->shiftMode == 2) ? 0 : 2;
-            this->plotter.shiftLock = (this->shiftMode == 2);
-            this->plotter.shiftState = this->shiftMode;
-            break;
 
         case KEY_SPACE:
             if (this->plotter.charCount < MAX_ONSCREEN_CHARS) {
