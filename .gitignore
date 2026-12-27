@@ -6,3 +6,7 @@
 src/build_version.h
 
 ORCHESTRATION.agnostic.md
+
+# KiCad local files
+*.kicad_prl
+~*.lck
