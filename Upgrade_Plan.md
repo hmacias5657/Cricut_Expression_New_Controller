@@ -2,7 +2,7 @@
 
 Status: **APPROVED 2026-12-27.** Schematic rev 0.1 is in `Hardware/`. Waiting for measurements M1–M3 and the connector
 pinouts. Firmware: pin map, display driver, PSRAM/flash settings and buzzer channel are updated and build; not tested on
-hardware. The key lookup is also fixed. Step generation, steps per mm and the solenoid duty limit are pending.
+hardware. The key lookup and step generation are also fixed. Steps per mm and the solenoid duty limit are pending.
 
 ## 1. Summary
 
@@ -96,7 +96,7 @@ types "B" and the digits never register. This affects text entry and the Wi-Fi e
 (`src/plotter_controller.cpp`, lines 988, 994, 1210 and 1219). Fixed with a lookup table,
 `keyToChar()` in `src/keyboard.h`.
 
-### 3.4 Motion problems to fix before cutting
+### 3.4 Motion problems to fix before cutting (fixed)
 
 Found by reading `src/stepper.cpp`; not yet tested on hardware. The 0.9° motors make the first two more important.
 
@@ -106,7 +106,7 @@ Found by reading `src/stepper.cpp`; not yet tested on hardware. The 0.9° motors
 | 2 | When a move's time runs out, the position is set to the target even if some steps were never sent | Position error that builds up unnoticed |
 | 3 | The motors are switched off after every move or queue of moves | The carriage or mat can shift between cuts |
 
-Proposed fix: generate steps from a hardware timer, count only steps actually sent, and switch the motors off after an
+Fixed: a hardware timer sends the steps, only steps actually sent are counted, and the motors switch off after an
 idle timeout. This does not affect the schematic.
 
 ## 4. Proposed pin map (ESP32-S3-N16R8)

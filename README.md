@@ -38,9 +38,9 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
 - **G-code**: G0/G1, G2/G3 (arcs with I,J,R), G4 (dwell), G28 (home), G90/G91,
   M3/M4/M5 (solenoid with S-value pressure), M92 (set position), M114 (report),
   M0/M1 (pause) - with pause state machine.
-- **S-curve motion**: Custom 7-phase jerk-limited motion profile (jerk, acceleration,
-  cruise, deceleration, taper) replaces AccelStepper. Analytical `evalVelocity()` for
-  O(1) per-tick computation. Step pulses generated from instantaneous S-curve velocity.
+- **S-curve motion**: Jerk-limited motion profile (`motion_profile.h`). Every step is timed from the
+  profile and sent by a hardware timer, so steps are evenly spaced. Position counts only steps really sent.
+  Each move starts and ends at rest. Motors stay powered between moves (`MOTOR_IDLE_TIMEOUT_MS` = 60 s).
 - **Drag knife compensation**: Lift/pivot/lower corner sequence when direction change
   exceeds `KNIFE_ANGLE_THRESHOLD_DEG` (15°). Pending-move async pattern with `KNIFE_PIVOT`
   state. Configurable offset (`KNIFE_OFFSET_MM` = 0.75 mm).
@@ -303,8 +303,9 @@ draws at its own pace.
 
 | Core | Task                    | Responsibility                        |
 |------|-------------------------|---------------------------------------|
-| 0    | `motionTask`            | S-curve motion planner + step pulse   |
-|      |                         | generation (stack 8192), no busy-wait |
+| 0    | `motionTask`            | S-curve motion planner, fills the step |
+|      |                         | buffer (stack 8192), no busy-wait     |
+| 1    | Step timer interrupt    | Sends each step at its time           |
 | 1    | Arduino `loop()`        | Serial, Wi-Fi, file I/O, pots,        |
 |      |                         | keyboard, display, state machine      |
 
@@ -360,7 +361,6 @@ User-unit scaling via `SC`/`IP` is applied automatically when present in the fil
 |------|-----------------|-----------------------------|
 | `STEP_PER_MM` | 80 | About 126, then calibrate |
 | Solenoid | Up to 100% duty | Duty limit from the measured resistance |
-| Step generation | Bursts, once per millisecond | Hardware timer |
 
 Details are in [`Upgrade_Plan.md`](Upgrade_Plan.md), section 3.
 
@@ -373,7 +373,8 @@ Details are in [`Upgrade_Plan.md`](Upgrade_Plan.md), section 3.
 │   ├── config.h            Pin definitions, motion params, feature toggles, FIRMWARE_VERSION
 │   ├── main.cpp            Entry point: thin shell (setup/loop/motionTask)
 │   ├── plotter_controller.h/cpp   Central controller: all state, G-code/SVG/HPGL handlers, UI, mode transforms
-│   ├── stepper.h/cpp       S-curve (jerk-limited) motion planner + step gen + homing
+│   ├── motion_profile.h    S-curve maths, no hardware access
+│   ├── stepper.h/cpp       Move queue, timer-driven step output, homing
 │   ├── gcode_parser.h/cpp  G-code interpreter (G0–G4, G28, G90/91, M3–M5, M92, M114 + arcs)
 │   ├── hpgl_parser.h/cpp   HPGL interpreter (IN/PU/PD/PA/PR/SP/LT + SC/IP)
 │   ├── knife_comp.h/cpp    Drag knife compensation (lift/pivot/lower corner sequence)

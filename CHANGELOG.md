@@ -387,6 +387,9 @@ Build number is managed automatically via `scripts/versioning.py`.
 - Pin map in `src/config.h` replaced to match the schematic
 - Display driver: SSD1325 over hardware SPI, rotated 180° (was SSD1322 over software SPI)
 - `platformio.ini`: octal PSRAM and 16 MB flash layout. The first flash must be a serial upload
+- Motion: steps are timed individually and sent by a hardware timer instead of in 1 ms bursts
+- Motors stay powered between moves and during a pause, and switch off after 60 s without activity
+- STOP also works during blade pivots and mat load/unload, and leaves the motors holding
 - Buzzer enabled on GPIO 46, LEDC channel 2 (channel 1 shares a timer with the solenoid)
 
 ### Removed
@@ -398,6 +401,10 @@ Build number is managed automatically via `scripts/versioning.py`.
 - Key backlight could flash on at startup
 - Letter keys typed the wrong letters and digit keys did nothing
 - SHIFT and SHIFT LOCK were ignored in the menu text editor, e.g. when typing a Wi-Fi password
+- Speed profile overshot long moves, jumped back and exceeded the maximum speed; short moves ignored the feed rate
+- Position was set to the target even when some steps had not been sent
+- Queued moves started from the current position instead of the end of the previous move
+- Blade pivots and mat load/unload moves never ran
 - Typing a 32nd on-screen character wrote one byte past the text buffer
 
 ### Known Issues

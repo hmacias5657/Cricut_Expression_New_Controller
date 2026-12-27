@@ -3,6 +3,7 @@
 #include <cstring>
 #include "config.h"
 #include "stepper.h"
+#include "knife_comp.h"
 #include "gcode_parser.h"
 #include "hpgl_parser.h"
 #include "usb_drive.h"
@@ -41,6 +42,7 @@ void processLine(const char* line, size_t len) {
             ctrl.getPSRAMBuffer().clear();
             ctrl.getState().store(IDLE);
             ctrl.getStepper().stop();
+            knifeCompReset();
         } else if (strcmp(line, "$pressure") == 0) {
             int pct = (ctrl.getGCodePressure() >= 0) ? ctrl.getGCodePressure() : ctrl.getPotPressure();
             Serial.printf("// pressure: %d%%\n", pct);

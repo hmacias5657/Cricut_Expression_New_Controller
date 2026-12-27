@@ -1,26 +1,18 @@
 #include <Arduino.h>
 #include <cmath>
+#include <driver/timer.h>
 #include "config.h"
 #include "stepper.h"
 
-// ── Junction speed between two consecutive moves ──────────────
-// Returns the maximum corner speed (mm/s) given the turn angle.
-static float computeJunctionSpeed(float dx1, float dy1, float dx2, float dy2, float nominalFeed_mms) {
-    float n1 = sqrtf(dx1 * dx1 + dy1 * dy1);
-    float n2 = sqrtf(dx2 * dx2 + dy2 * dy2);
-    if (n1 < 0.001f || n2 < 0.001f) return nominalFeed_mms;
+static_assert((STEP_BUFFER & (STEP_BUFFER - 1)) == 0, "STEP_BUFFER must be a power of two");
 
-    float cosTheta = (dx1 * dx2 + dy1 * dy2) / (n1 * n2);
-    if (cosTheta > 1.0f) cosTheta = 1.0f;
-    if (cosTheta < -1.0f) cosTheta = -1.0f;
+static constexpr timer_group_t STEP_TIMER_GROUP = TIMER_GROUP_1;
+static constexpr timer_idx_t   STEP_TIMER       = TIMER_1;
 
-    float factor = sqrtf((1.0f - cosTheta) * 0.5f);
-    float scale = 1.0f - factor * 0.9f;
-
-    float jSpeed = nominalFeed_mms * scale;
-    if (jSpeed < 1.0f) jSpeed = 1.0f;
-    return jSpeed;
-}
+// Shared with the ISR. The builtins are always inlined, so the ISR never calls
+// code in flash (it must also run while flash is being written).
+#define LOAD(v)     __atomic_load_n(&(v), __ATOMIC_SEQ_CST)
+#define STORE(v, x) __atomic_store_n(&(v), (uint32_t)(x), __ATOMIC_SEQ_CST)
 
 // ── Fast GPIO helpers (IRAM for speed) ──────────────────────
 
@@ -34,16 +26,22 @@ static IRAM_ATTR void gpioSet(int pin, bool level) {
     }
 }
 
-static IRAM_ATTR int gpioReadRaw(int pin) {
-    if (pin < 32) return (GPIO.in >> pin) & 1;
-    return (GPIO.in1.val >> (pin - 32)) & 1;
+namespace {
+// Holds the planner lock for the current scope. The lock is recursive.
+struct Guard {
+    SemaphoreHandle_t lock;
+    explicit Guard(SemaphoreHandle_t l) : lock(l) { xSemaphoreTakeRecursive(lock, portMAX_DELAY); }
+    ~Guard() { xSemaphoreGiveRecursive(lock); }
+};
 }
 
 // ── Init ─────────────────────────────────────────────────────
 
 void StepperControl::init() {
-    pinMode(ENABLE_PIN, OUTPUT);
+    _lock = xSemaphoreCreateRecursiveMutex();
+
     digitalWrite(ENABLE_PIN, HIGH); // disabled (active low)
+    pinMode(ENABLE_PIN, OUTPUT);
 
     pinMode(X_STEP_PIN, OUTPUT);
     pinMode(X_DIR_PIN, OUTPUT);
@@ -56,475 +54,140 @@ void StepperControl::init() {
     digitalWrite(Y_DIR_PIN, LOW);
 
     enable(false);
+
+    // 1 µs ticks. The counter reloads at each alarm, so interrupt delays do
+    // not add up from one step to the next.
+    timer_config_t cfg = {};
+    cfg.alarm_en    = TIMER_ALARM_EN;
+    cfg.counter_en  = TIMER_PAUSE;
+    cfg.intr_type   = TIMER_INTR_LEVEL;
+    cfg.counter_dir = TIMER_COUNT_UP;
+    cfg.auto_reload = TIMER_AUTORELOAD_EN;
+    cfg.divider     = 80;  // 80 MHz APB clock
+    timer_init(STEP_TIMER_GROUP, STEP_TIMER, &cfg);
+    timer_set_counter_value(STEP_TIMER_GROUP, STEP_TIMER, 0);
+    esp_err_t err = timer_isr_callback_add(STEP_TIMER_GROUP, STEP_TIMER, onTimer, this,
+                                           ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL3);
+    if (err != ESP_OK) Serial.printf("error: step timer setup failed (%d)\n", (int)err);
 }
 
 void StepperControl::enable(bool en) {
     digitalWrite(ENABLE_PIN, en ? LOW : HIGH);
+    _enabled = en;
+    _lastActiveMs = millis();
 }
 
-// ── Step pulse helpers ───────────────────────────────────────
-
-void StepperControl::pulseStepX() {
-    gpioSet(X_STEP_PIN, HIGH);
-    delayMicroseconds(STEP_PULSE_US);
-    gpioSet(X_STEP_PIN, LOW);
+void StepperControl::holdMotors() {
+    _lastActiveMs = millis();
 }
 
-void StepperControl::pulseStepY() {
-    gpioSet(Y_STEP_PIN, HIGH);
-    delayMicroseconds(STEP_PULSE_US);
-    gpioSet(Y_STEP_PIN, LOW);
+// ── Step output (interrupt) ──────────────────────────────────
+
+void IRAM_ATTR StepperControl::writeDirections(uint32_t bits) {
+    gpioSet(X_DIR_PIN, bits & EV_DIR_X);
+    gpioSet(Y_DIR_PIN, bits & EV_DIR_Y);
 }
 
-// ── S-curve profile planner ──────────────────────────────────
-//
-// Produces a 7-phase S-curve (jerk-limited trapezoid):
-//   Phase 1: jerk +J,  accel 0→A      (ramp up)
-//   Phase 2: jerk  0,  accel = A       (constant accel)
-//   Phase 3: jerk −J,  accel A→0       (ramp down)
-//   Phase 4: jerk  0,  accel = 0       (cruise)
-//   Phase 5: jerk −J,  accel 0→−A      (ramp down decel)
-//   Phase 6: jerk  0,  accel = −A      (constant decel)
-//   Phase 7: jerk +J,  accel −A→0      (ramp up decel)
-//
-// For short moves, phases 2/6 and/or 4 are collapsed.
+// Sends the step that is due and sets the alarm for the one after it.
+bool IRAM_ATTR StepperControl::onTimer(void* arg) {
+    StepperControl* self = static_cast<StepperControl*>(arg);
+    STORE(self->_inIsr, 1);
 
-void StepperControl::planProfile(float vStart, float vEnd) {
-    float D = _totalDist;   // mm  (always ≥ 0)
-    float V = _feedrate;    // mm/s
-    float A = ACCELERATION; // mm/s²
-    float J = JERK;         // mm/s³
+    if (!LOAD(self->_flushing) && LOAD(self->_timerOn)) {
+        uint32_t tail = LOAD(self->_tail);
+        const uint32_t ev = self->_steps[tail & (STEP_BUFFER - 1)];
 
-    _j = J;
-    _aMax = A;
+        self->writeDirections(ev);
+        ets_delay_us(1);  // direction setup time
+        if (ev & EV_STEP_X) gpioSet(X_STEP_PIN, true);
+        if (ev & EV_STEP_Y) gpioSet(Y_STEP_PIN, true);
+        ets_delay_us(STEP_PULSE_US);
+        if (ev & EV_STEP_X) gpioSet(X_STEP_PIN, false);
+        if (ev & EV_STEP_Y) gpioSet(Y_STEP_PIN, false);
 
-    if (D < 0.001f || V < 0.1f) {
-        _moveActive = false;
-        return;
-    }
+        if (ev & EV_STEP_X) self->_stepX = self->_stepX + ((ev & EV_DIR_X) ? 1 : -1);
+        if (ev & EV_STEP_Y) self->_stepY = self->_stepY + ((ev & EV_DIR_Y) ? 1 : -1);
 
-    // Clamp feedrate to hardware maximum
-    float Vmax = MAX_FEEDRATE / 60.0f;
-    if (V > Vmax) V = Vmax;
-    // Apply runtime speed-pot override (set by setMaxFeedrateOverride)
-    if (_maxFeedOverride > 0) {
-        float overrideMs = _maxFeedOverride / 60.0f;
-        if (V > overrideMs) V = overrideMs;
-    }
-    // Apply junction speed limits from vStart/vEnd (Phase 3.1b)
-    // This caps peak speed at corners — the profile still goes 0→V→0
-    // but V is reduced at tight corners, reducing jerk.
-    if (vStart > 0 && vStart < V) V = vStart;
-    if (vEnd > 0 && vEnd < V) V = vEnd;
-
-    // Jerk time — how long to ramp accel from 0 to A (or A to 0)
-    float Ta = (J > 0.001f) ? (A / J) : 0.0f;
-    if (Ta < 0.0001f) {
-        // Jerk so high it's essentially trapezoidal
-        // Fall back to trapezoidal: phases 2 and 6 only, no 1/3/5/7
-        _vMax = V;
-        _aMax = A;
-        _t1 = 0; _t2 = V / A; _t3 = 0; _t4 = 0; _t5 = 0; _t6 = V / A; _t7 = 0;
-        _v1 = 0; _v2 = V/2; _v3 = V; _v4 = V; _v5 = V; _v6 = V/2; _v7 = 0;
-        _s1 = 0; _s2 = 0.5f * A * _t2 * _t2;
-        _s3 = _s2; _s4 = _s3; _s5 = _s4;
-        _s6 = _s5 + _v5 * _t6 - 0.5f * A * _t6 * _t6;
-        _s7 = D;
-        float dAccelDecel = _s2 + (D - _s6);
-        if (D > dAccelDecel) {
-            _t4 = (D - dAccelDecel) / V;
-            _s4 = _s3 + V * _t4;
+        tail++;
+        STORE(self->_tail, tail);
+        if (tail != LOAD(self->_head)) {
+            timer_group_set_alarm_value_in_isr(STEP_TIMER_GROUP, STEP_TIMER,
+                                               self->_steps[tail & (STEP_BUFFER - 1)] & EV_US);
         } else {
-            // Triangular trapezoidal: reduce V
-            float Vt = sqrtf(A * D);
-            _t2 = Vt / A; _t6 = Vt / A;
-            _v2 = Vt/2; _v3 = Vt; _v5 = Vt; _v6 = Vt/2;
-            _s2 = 0.5f * A * _t2 * _t2;
-            _s3 = _s2; _s4 = _s3; _s5 = _s4;
-            _s6 = _s5 + _v5 * _t6 - 0.5f * A * _t6 * _t6;
-            _s7 = D;
-            _vMax = Vt;
+            // Nothing left. run() restarts the timer when there is more.
+            timer_group_set_counter_enable_in_isr(STEP_TIMER_GROUP, STEP_TIMER, TIMER_PAUSE);
+            STORE(self->_timerOn, 0);
         }
-        _totalTime = _t1 + _t2 + _t3 + _t4 + _t5 + _t6 + _t7;
-        _moveActive = true;
-        return;
     }
 
-    // Velocity gained during one ramp phase: vRamp = 0.5 * J * Ta² = 0.5 * A * Ta
-    float vRamp = 0.5f * A * Ta;
-    // Distance during one ramp phase: sRamp = (1/6) * J * Ta³ = (1/6) * A * Ta²
-    float sRamp = (1.0f/6.0f) * J * Ta * Ta * Ta;
-
-    // ── Phase 1: jerk +J ──
-    float s1 = sRamp;
-    float v1 = vRamp;
-
-    // ── Phase 2: constant accel A, duration t2 ──
-    // We need v1 + A*t2 + vRamp = V  →  t2 = (V - v1 - vRamp) / A = V/A - Ta
-    float t2_ideal = (V / A) - Ta;
-    float s2 = 0, v2 = v1;
-    if (t2_ideal > 0) {
-        s2 = v1 * t2_ideal + 0.5f * A * t2_ideal * t2_ideal;
-        v2 = v1 + A * t2_ideal;
-    } else {
-        t2_ideal = 0;
-    }
-
-    // ── Phase 3: jerk −J ──
-    // v3 = v2 + vRamp = V
-    float v3 = v2 + vRamp;
-    // s3 = s2 + v2*Ta + 0.5*A*Ta² − sRamp
-    float s3 = (s1 + s2) + (v2 * Ta + 0.5f * A * Ta * Ta - sRamp);
-    float sAccel = s1 + s2 + (s3 - s1 - s2);  // = s3 - s1 - s2 + s1 + s2 = s3... no
-    sAccel = s3;  // s3 is the cumulative distance at end of phase 3
-
-    // ── Check: do we have room to accelerate to V and decelerate? ──
-    if (D >= 2.0f * sAccel) {
-        // Yes → full 7-phase profile with cruise
-        _vMax = V;
-        _t1 = Ta; _t2 = t2_ideal; _t3 = Ta;
-        _t4 = (D - 2.0f * sAccel) / V;
-        _t5 = Ta; _t6 = t2_ideal; _t7 = Ta;
-        _s1 = s1;
-        _s2 = s1 + s2;
-        _s3 = s1 + s2 + (s3 - s1 - s2);  // = s3
-        _v1 = v1; _v2 = v2; _v3 = v3;
-        _s4 = _s3 + V * _t4;
-        _v4 = V;
-        _s5 = _s4 + (V * Ta - sRamp);
-        _v5 = V - vRamp;
-        _s6 = _s5 + (_v5 * t2_ideal - 0.5f * A * t2_ideal * t2_ideal);
-        _v6 = (_t6 > 0) ? (_v5 - A * t2_ideal) : _v5;
-        _s7 = D;
-        _v7 = 0;
-        _totalTime = _t1 + _t2 + _t3 + _t4 + _t5 + _t6 + _t7;
-        _moveActive = true;
-        return;
-    }
-
-    // ── Not enough room for cruise → find achievable V ──
-    // Binary search on V such that accel+decel distance = D
-    float vLo = 0.1f, vHi = V;
-    for (int iter = 0; iter < 20; iter++) {
-        float vTest = (vLo + vHi) * 0.5f;
-        float t2t = (vTest / A) - Ta;
-        if (t2t < 0) t2t = 0;
-        float s1t = sRamp;
-        float v1t = vRamp;
-        float s2t = (t2t > 0) ? (v1t * t2t + 0.5f * A * t2t * t2t) : 0;
-        float v2t = v1t + A * t2t;
-        float s3t = s1t + s2t + (v2t * Ta + 0.5f * A * Ta * Ta - sRamp);
-        if (2.0f * s3t <= D) vLo = vTest;
-        else vHi = vTest;
-    }
-    float Vactual = vLo;
-
-    // Recompute with the found V
-    float t2a = (Vactual / A) - Ta;
-    if (t2a < 0) t2a = 0;
-    float s1a = sRamp;
-    float v1a = vRamp;
-    float s2a = (t2a > 0) ? (v1a * t2a + 0.5f * A * t2a * t2a) : 0;
-    float v2a = v1a + A * t2a;
-    float s3a = s1a + s2a + (v2a * Ta + 0.5f * A * Ta * Ta - sRamp);
-    float v3a = v2a + vRamp;
-
-    if (2.0f * s3a <= D + 0.001f) {
-        // Triangular with phases 2 and 6 present
-        _vMax = Vactual;
-        _aMax = A;
-        _t1 = Ta; _t2 = t2a; _t3 = Ta; _t4 = 0;
-        _t5 = Ta; _t6 = t2a; _t7 = Ta;
-        _s1 = s1a;
-        _s2 = s1a + s2a;
-        _s3 = s3a;
-        _v1 = v1a; _v2 = v2a; _v3 = v3a;
-        _s4 = _s3; _v4 = v3a;
-        _s5 = _s4 + (v3a * Ta - sRamp);
-        _v5 = v3a - vRamp;
-        _s6 = _s5 + (_v5 * t2a - 0.5f * A * t2a * t2a);
-        _v6 = (t2a > 0) ? (_v5 - A * t2a) : _v5;
-        _s7 = D;
-        _v7 = 0;
-        _totalTime = _t1 + _t2 + _t3 + _t4 + _t5 + _t6 + _t7;
-        _moveActive = true;
-        return;
-    }
-
-    // ── Very short move: pure triangular (phases 1,3,5,7 only) ──
-    // Total distance = 2 * J * T³  →  T = cbrt(D / (2*J))
-    float T = powf(D / (2.0f * J), 1.0f / 3.0f);
-    if (T > Ta) T = Ta;  // cap at full A
-    float J_T = J * T;
-    float vPeak = J_T * T;  // J*T²
-    _vMax = vPeak;
-    _aMax = J_T;
-    _t1 = T; _t2 = 0; _t3 = T; _t4 = 0;
-    _t5 = T; _t6 = 0; _t7 = T;
-    _v1 = 0.5f * J_T * T;
-    _s1 = (1.0f/6.0f) * J * T * T * T;
-    _v2 = _v1; _s2 = _s1;
-    _v3 = vPeak;
-    _s3 = J * T * T * T;  // = D/2
-    _s4 = _s3; _v4 = vPeak;
-    float v5s = vPeak;
-    _s5 = _s4 + v5s * T - (1.0f/6.0f) * J * T * T * T;
-    _v5 = v5s - 0.5f * J_T * T;
-    _s6 = _s5; _v6 = _v5;
-    _s7 = D;
-    _v7 = 0;
-    _totalTime = _t1 + _t2 + _t3 + _t4 + _t5 + _t6 + _t7;
-    _moveActive = true;
+    STORE(self->_inIsr, 0);
+    return false;
 }
 
-// ── S-curve position evaluator (distance travelled at time t) ──
-
-float StepperControl::evalProfile(float t) {
-    if (t <= 0) return 0;
-    if (t >= _totalTime) return _totalDist;
-
-    float remaining = t;
-
-    // Phase 1: a(t) = J*t
-    if (remaining <= _t1) {
-        return (1.0f/6.0f) * _j * remaining * remaining * remaining;
-    }
-    remaining -= _t1;
-
-    // Phase 2: a(t) = A
-    if (remaining <= _t2) {
-        return _s1 + _v1 * remaining + 0.5f * _aMax * remaining * remaining;
-    }
-    remaining -= _t2;
-
-    // Phase 3: a(t) = A - J*t
-    if (remaining <= _t3) {
-        float r = remaining;
-        return _s2 + _v2 * r + 0.5f * _aMax * r * r - (1.0f/6.0f) * _j * r * r * r;
-    }
-    remaining -= _t3;
-
-    // Phase 4: a(t) = 0 (cruise)
-    if (remaining <= _t4) {
-        return _s3 + _v3 * remaining;
-    }
-    remaining -= _t4;
-
-    // Phase 5: a(t) = -J*t
-    if (remaining <= _t5) {
-        float r = remaining;
-        return _s4 + _v4 * r - (1.0f/6.0f) * _j * r * r * r;
-    }
-    remaining -= _t5;
-
-    // Phase 6: a(t) = -A
-    if (remaining <= _t6) {
-        return _s5 + _v5 * remaining - 0.5f * _aMax * remaining * remaining;
-    }
-    remaining -= _t6;
-
-    // Phase 7: a(t) = -A + J*t
-    {
-        float r = remaining;
-        return _s6 + _v6 * r - 0.5f * _aMax * r * r + (1.0f/6.0f) * _j * r * r * r;
-    }
+// Starts sending if the timer is stopped and steps are waiting.
+void StepperControl::startTimer() {
+    if (LOAD(_timerOn)) return;
+    const uint32_t tail = LOAD(_tail);
+    if (tail == LOAD(_head)) return;
+    timer_set_counter_value(STEP_TIMER_GROUP, STEP_TIMER, 0);
+    timer_set_alarm_value(STEP_TIMER_GROUP, STEP_TIMER, _steps[tail & (STEP_BUFFER - 1)] & EV_US);
+    timer_set_alarm(STEP_TIMER_GROUP, STEP_TIMER, TIMER_ALARM_EN);
+    STORE(_timerOn, 1);
+    timer_start(STEP_TIMER_GROUP, STEP_TIMER);
 }
 
-// ── Analytical velocity at time t (avoids double evalProfile call) ──
-float StepperControl::evalVelocity(float t) {
-    if (t <= 0) return 0;
-    if (t >= _totalTime) return 0;
-
-    float remaining = t;
-
-    // Phase 1: v(t) = J*t²/2
-    if (remaining <= _t1) {
-        return 0.5f * _j * remaining * remaining;
-    }
-    remaining -= _t1;
-
-    // Phase 2: v(t) = v1 + A*t
-    if (remaining <= _t2) {
-        return _v1 + _aMax * remaining;
-    }
-    remaining -= _t2;
-
-    // Phase 3: v(t) = v2 + A*t - J*t²/2
-    if (remaining <= _t3) {
-        float r = remaining;
-        return _v2 + _aMax * r - 0.5f * _j * r * r;
-    }
-    remaining -= _t3;
-
-    // Phase 4: v(t) = vMax (cruise)
-    if (remaining <= _t4) {
-        return _v3;
-    }
-    remaining -= _t4;
-
-    // Phase 5: v(t) = v4 - J*t²/2
-    if (remaining <= _t5) {
-        float r = remaining;
-        return _v4 - 0.5f * _j * r * r;
-    }
-    remaining -= _t5;
-
-    // Phase 6: v(t) = v5 - A*t
-    if (remaining <= _t6) {
-        return _v5 - _aMax * remaining;
-    }
-    remaining -= _t6;
-
-    // Phase 7: v(t) = v6 - A*t + J*t²/2
-    {
-        float r = remaining;
-        return _v6 - _aMax * r + 0.5f * _j * r * r;
-    }
-}
-
-// ── Time offset within the standard profile where velocity = v ──
-// If duringAccel=true, searches acceleration phases (1-3).
-// If duringAccel=false, searches deceleration phases (5-7).
-float StepperControl::velocityTimeInProfile(float v, bool duringAccel) const {
-    if (v <= 0.001f) return 0;
-    if (!_moveActive || _totalTime <= 0) return 0;
-
-    if (duringAccel) {
-        // Search in [0, _t1+_t2+_t3]
-        float tAccelEnd = _t1 + _t2 + _t3;
-        if (tAccelEnd <= 0) return 0;
-        float lo = 0, hi = tAccelEnd;
-        for (int i = 0; i < 25; i++) {
-            float mid = (lo + hi) * 0.5f;
-            float vm = const_cast<StepperControl*>(this)->evalVelocity(mid);
-            if (vm < v) lo = mid;
-            else hi = mid;
-            if (hi - lo < 1e-7f) break;
-        }
-        return (lo + hi) * 0.5f;
-    } else {
-        // Search in deceleration phases (5-7)
-        float tDecelStart = _t1 + _t2 + _t3 + _t4;
-        if (tDecelStart >= _totalTime) return _totalTime;
-        float lo = tDecelStart, hi = _totalTime;
-        for (int i = 0; i < 25; i++) {
-            float mid = (lo + hi) * 0.5f;
-            float vm = const_cast<StepperControl*>(this)->evalVelocity(mid);
-            if (vm > v) lo = mid;  // velocity decreasing during decel
-            else hi = mid;
-            if (hi - lo < 1e-7f) break;
-        }
-        return (lo + hi) * 0.5f;
-    }
-}
-
-// ── Public API ──────────────────────────────────────────────
+// ── Planner queue ────────────────────────────────────────────
 
 void StepperControl::setTarget(float x, float y, float feedrate) {
+    Guard g(_lock);
     queueFlush();
     queueMove(x, y, feedrate);
 }
 
 bool StepperControl::queueMove(float x, float y, float feedrate) {
-    if (_queueCount >= PLANNER_BUFFER) return false;  // queue full
+    Guard g(_lock);
+    if (_queueCount >= PLANNER_BUFFER) return false;
 
-    float f = constrain(feedrate, 10.0f, MAX_FEEDRATE) / 60.0f; // mm/s
-    float cx = currentX();
-    float cy = currentY();
-    float dx = x - cx;
-    float dy = y - cy;
-    float dist = sqrtf(dx * dx + dy * dy);
-    if (dist < 0.001f) return true;  // zero-length move, silently ignore
+    const int32_t tx = lroundf(x * STEP_PER_MM);
+    const int32_t ty = lroundf(y * STEP_PER_MM);
+    if (tx == _planStepX && ty == _planStepY) return true;  // nothing to move
 
-    PlannerMove& m = _queue[_queueTail];
-    m.startStepX = _stepX;
-    m.startStepY = _stepY;
-    m.targetStepX = round(x * STEP_PER_MM);
-    m.targetStepY = round(y * STEP_PER_MM);
-    m.dirX = (m.targetStepX >= _stepX);
-    m.dirY = (m.targetStepY >= _stepY);
-    m.feedrate = f;
-
-    // Compute junction speed with predecessor (if any)
-    if (_queueCount > 0) {
-        int predIdx = (_queueTail == 0) ? PLANNER_BUFFER - 1 : _queueTail - 1;
-        PlannerMove& pred = _queue[predIdx];
-        float predDx = (float)(pred.targetStepX - pred.startStepX) / STEP_PER_MM;
-        float predDy = (float)(pred.targetStepY - pred.startStepY) / STEP_PER_MM;
-        float thisDx = (float)(m.targetStepX - m.startStepX) / STEP_PER_MM;
-        float thisDy = (float)(m.targetStepY - m.startStepY) / STEP_PER_MM;
-        float jSpeed = computeJunctionSpeed(predDx, predDy, thisDx, thisDy, f);
-        pred.vExit = jSpeed;
-        m.vEntry = jSpeed;
-    } else {
-        m.vEntry = 0;  // first move in queue — start from stop
-    }
-
-    // Advance tail
-    _queueTail = (_queueTail + 1) % PLANNER_BUFFER;
-    _queueCount++;
-
-    // If nothing is currently executing, start this move immediately
-    if (!_moveActive) {
-        dequeueAndStart();
-    }
-
+    PlannerMove& m = _queue[(_queueHead + _queueCount) % PLANNER_BUFFER];
+    m.targetStepX = tx;
+    m.targetStepY = ty;
+    m.feedrate = constrain(feedrate, 10.0f, MAX_FEEDRATE) / 60.0f;
+    _planStepX = tx;
+    _planStepY = ty;
+    _queueCount = _queueCount + 1;
     return true;
 }
 
-void StepperControl::dequeueAndStart() {
-    if (_queueCount == 0) return;
-
-    const PlannerMove& m = _queue[_queueHead];
-    _startStepX = m.startStepX;
-    _startStepY = m.startStepY;
-    _targetStepX = m.targetStepX;
-    _targetStepY = m.targetStepY;
-    _dirX = m.dirX;
-    _dirY = m.dirY;
-    digitalWrite(X_DIR_PIN, _dirX ? HIGH : LOW);
-    digitalWrite(Y_DIR_PIN, _dirY ? HIGH : LOW);
-
-    _totalDist = sqrtf(
-        (float)(_targetStepX - _startStepX) * (float)(_targetStepX - _startStepX) +
-        (float)(_targetStepY - _startStepY) * (float)(_targetStepY - _startStepY)
-    ) / STEP_PER_MM;
-    _feedrate = m.feedrate;
-    _moveStartUs = esp_timer_get_time();
-    _lastStepUs = _moveStartUs;
-    _moveActive = true;
-
-    enable(true);
-
-    // Determine exit speed from next queued item (if any)
-    float vExit = 0;  // default: decelerate to stop
-    float vEntry = m.vEntry;
-    if (_queueCount > 0) {
-        int nextIdx = (_queueHead + 1) % PLANNER_BUFFER;
-        if (nextIdx != _queueTail) {
-            vExit = _queue[nextIdx].vEntry;
-        }
-    }
-    planProfile(vEntry, vExit);
-
-    // Advance head
-    _queueHead = (_queueHead + 1) % PLANNER_BUFFER;
-    _queueCount--;
+bool StepperControl::isRunning() const {
+    return _queueCount > 0 || _moveActive || LOAD(_tail) != LOAD(_head);
 }
 
 void StepperControl::queueFlush() {
+    Guard g(_lock);
+
+    // Stop the ISR before touching its buffer
+    STORE(_flushing, 1);
+    timer_pause(STEP_TIMER_GROUP, STEP_TIMER);
+    while (LOAD(_inIsr)) {}
+    STORE(_timerOn, 0);
+    STORE(_tail, LOAD(_head));
+    STORE(_flushing, 0);
+
     _queueHead = 0;
-    _queueTail = 0;
     _queueCount = 0;
     _moveActive = false;
-    enable(false);
+    _carryUs = 0;
+    _planStepX = _bufStepX = _stepX;
+    _planStepY = _bufStepY = _stepY;
 }
 
 void StepperControl::moveRelative(float dx, float dy, float feedrate) {
-    float nx = currentX() + dx;
-    float ny = currentY() + dy;
-    nx = constrain(nx, 0, X_MAX_MM);
-    ny = constrain(ny, 0, Y_MAX_MM);
+    float nx = constrain(currentX() + dx, 0, X_MAX_MM);
+    float ny = constrain(currentY() + dy, 0, Y_MAX_MM);
     setTarget(nx, ny, feedrate);
 }
 
@@ -533,117 +196,124 @@ void StepperControl::stop() {
 }
 
 float StepperControl::targetX() {
-    return (float)_targetStepX / STEP_PER_MM;
+    return (float)_planStepX / STEP_PER_MM;
 }
 
 float StepperControl::targetY() {
-    return (float)_targetStepY / STEP_PER_MM;
+    return (float)_planStepY / STEP_PER_MM;
 }
 
 void StepperControl::setCurrentPosition(float x, float y) {
-    _stepX = round(x * STEP_PER_MM);
-    _stepY = round(y * STEP_PER_MM);
+    Guard g(_lock);
+    queueFlush();
+    _planStepX = _bufStepX = _stepX = lroundf(x * STEP_PER_MM);
+    _planStepY = _bufStepY = _stepY = lroundf(y * STEP_PER_MM);
 }
 
-// ── Runtime: evaluate S-curve and generate rate-limited steps ──
+// ── Step planning (motion task) ──────────────────────────────
+
+// Takes the next move from the queue. It starts where the previous one ends.
+bool StepperControl::startNextMove() {
+    if (_queueCount == 0) return false;
+    const PlannerMove m = _queue[_queueHead];
+    _queueHead = (_queueHead + 1) % PLANNER_BUFFER;
+
+    const int32_t dx = m.targetStepX - _bufStepX;
+    const int32_t dy = m.targetStepY - _bufStepY;
+    _bufStepX = m.targetStepX;
+    _bufStepY = m.targetStepY;
+
+    float v = m.feedrate;
+    const float cap = _maxFeedOverride / 60.0f;  // speed dial
+    if (cap > 0 && v > cap) v = cap;
+
+    _dx = abs(dx);
+    _dy = abs(dy);
+    _major = max(_dx, _dy);
+    _index = 1;
+    _err = _major / 2;
+    _moveBits = (dx >= 0 ? EV_DIR_X : 0) | (dy >= 0 ? EV_DIR_Y : 0);
+    _lastStepUs = 0;
+    _profile.plan(hypotf(dx, dy) / STEP_PER_MM, v, ACCELERATION, JERK);
+    _moveActive = true;
+    _queueCount = _queueCount - 1;  // after _moveActive, so isRunning() never drops out
+
+    if (!_enabled) enable(true);
+    return true;
+}
+
+// Fills the step buffer from the active move.
+void StepperControl::pushSteps() {
+    const float mmPerStep = _profile.dist / _major;
+
+    while (_index <= _major) {
+        const uint32_t head = LOAD(_head);
+        if (head - LOAD(_tail) >= STEP_BUFFER) return;  // full, continue next time
+
+        // Each step is due halfway through its own slice of the distance
+        const uint64_t due = (uint64_t)(_profile.timeAt((_index - 0.5f) * mmPerStep) * 1e6f);
+        uint32_t wait = _carryUs + (due > _lastStepUs ? (uint32_t)(due - _lastStepUs) : 0);
+        if (wait < MIN_STEP_US) wait = MIN_STEP_US;
+        if (wait > EV_US) wait = EV_US;
+        _lastStepUs = due;
+        _carryUs = 0;
+
+        // Bresenham: the longer axis steps every time, the shorter one in proportion
+        uint32_t bits = _moveBits;
+        _err -= min(_dx, _dy);
+        const bool minor = _err < 0;
+        if (minor) _err += _major;
+        if (_dx >= _dy || minor) bits |= EV_STEP_X;
+        if (_dy > _dx || minor) bits |= EV_STEP_Y;
+
+        _steps[head & (STEP_BUFFER - 1)] = wait | bits;
+        STORE(_head, head + 1);
+        _index++;
+    }
+
+    const uint64_t total = (uint64_t)(_profile.tTotal * 1e6f);
+    _carryUs = total > _lastStepUs ? (uint32_t)(total - _lastStepUs) : 0;
+    _moveActive = false;
+}
 
 void StepperControl::run() {
-    if (!_moveActive) return;
+    // Busy means homing or a flush on the other core: just try again next time
+    if (xSemaphoreTakeRecursive(_lock, 0) != pdTRUE) return;
 
-    uint64_t now = esp_timer_get_time();
-    float elapsed = (float)(now - _moveStartUs) / 1e6f;
-
-    if (elapsed >= _totalTime) {
-        _stepX = _targetStepX;
-        _stepY = _targetStepY;
-
-        // If queue has more moves, start next one
-        if (_queueCount > 0) {
-            dequeueAndStart();
-        } else {
-            _moveActive = false;
-            enable(false);
-        }
-        return;
+    // Buffer moves until the queue is empty or the step buffer is full
+    while ((_moveActive || startNextMove())) {
+        pushSteps();
+        startTimer();
+        if (_moveActive) break;
     }
+    startTimer();
 
-    // Evaluate S-curve position at current time
-    float dist = evalProfile(elapsed);
-    float frac = (dist / _totalDist);
-    if (frac > 1.0f) frac = 1.0f;
-    if (frac < 0.0f) frac = 0.0f;
-
-    int32_t tx = _startStepX + (int32_t)roundf((_targetStepX - _startStepX) * frac);
-    int32_t ty = _startStepY + (int32_t)roundf((_targetStepY - _startStepY) * frac);
-
-    // Analytical velocity from S-curve (mm/s) — avoids double evalProfile call
-    float vel = evalVelocity(elapsed);
-    if (vel < 0.1f) vel = 0.1f;
-
-    // Step period at current velocity
-    float stepPeriodUs = 1e6f / (vel * STEP_PER_MM);
-    if (stepPeriodUs < 10.0f) stepPeriodUs = 10.0f;
-    uint32_t period = (uint32_t)stepPeriodUs;
-
-    // Time budget for this run() call (one tick period)
-    uint32_t maxRunUs = (uint32_t)(1e6f / MOTION_TICK_HZ);
-    uint32_t startRunUs = (uint32_t)(now / 1);  // micros approximation
-    uint32_t elapsedRun = 0;
-
-    // Generate steps with proper spacing
-    while ((_stepX != tx || _stepY != ty) && elapsedRun < maxRunUs) {
-        // Generate one step per axis if needed
-        if (_stepX < tx) { _stepX++; pulseStepX(); }
-        else if (_stepX > tx) { _stepX--; pulseStepX(); }
-
-        if (_stepY < ty) { _stepY++; pulseStepY(); }
-        else if (_stepY > ty) { _stepY--; pulseStepY(); }
-
-        // Wait for the correct step interval
-        if (period > 2 * STEP_PULSE_US + 1) {
-            uint32_t wait = period - 2 * STEP_PULSE_US;
-            if (wait > 50) wait = 50; // cap per-step wait to prevent lag
-            delayMicroseconds(wait);
-            elapsedRun += period;
-        } else {
-            elapsedRun += period;
-        }
-
-        // Re-check position in case we crossed a phase boundary
-        now = esp_timer_get_time();
-        if (elapsedRun >= maxRunUs) break;
-
-        // Refresh target (S-curve may have advanced)
-        elapsed = (float)(now - _moveStartUs) / 1e6f;
-        if (elapsed >= _totalTime) {
-            _stepX = _targetStepX;
-            _stepY = _targetStepY;
-
-            // If queue has more moves, start next one
-            if (_queueCount > 0) {
-                dequeueAndStart();
-            } else {
-                _moveActive = false;
-                enable(false);
-            }
-            return;
-        }
-        dist = evalProfile(elapsed);
-        frac = dist / _totalDist;
-        if (frac > 1.0f) frac = 1.0f;
-        tx = _startStepX + (int32_t)roundf((_targetStepX - _startStepX) * frac);
-        ty = _startStepY + (int32_t)roundf((_targetStepY - _startStepY) * frac);
+    if (isRunning()) {
+        _lastActiveMs = millis();
+    } else {
+        _carryUs = 0;
+        if (_enabled && millis() - _lastActiveMs > MOTOR_IDLE_TIMEOUT_MS) enable(false);
     }
+    xSemaphoreGiveRecursive(_lock);
 }
 
 // ── Homing ──────────────────────────────────────────────────
 //
 // Endstop is on the right side at X_MAX_MM. Home = rightmost,
-// then back off to release the switch.
+// then back off to release the switch. Blocks until done.
+
+void StepperControl::homingStep(bool positive, uint32_t delayUs) {
+    gpioSet(X_STEP_PIN, true);
+    delayMicroseconds(STEP_PULSE_US);
+    gpioSet(X_STEP_PIN, false);
+    _stepX = _stepX + (positive ? 1 : -1);
+    delayMicroseconds(delayUs);
+}
 
 void StepperControl::homeX() {
+    Guard g(_lock);
+    queueFlush();
     _homed = false;
-    _moveActive = false;
     enable(true);
 
     // Move right (positive X) until endstop triggers
@@ -652,33 +322,28 @@ void StepperControl::homeX() {
     if (stepDelayUs < HOMING_MIN_STEP_US) stepDelayUs = HOMING_MIN_STEP_US;
 
     int32_t steps = 0;
-    while (steps < HOMING_MAX_STEPS) {
-        if (gpioReadRaw(ENDSTOP_PIN) == LOW) break;
-        pulseStepX();
-        _stepX++;
+    while (steps < HOMING_MAX_STEPS && !ENDSTOP_TRIGGERED) {
+        homingStep(true, (uint32_t)stepDelayUs);
         steps++;
-        delayMicroseconds((uint32_t)stepDelayUs);
     }
 
-    if (steps >= HOMING_MAX_STEPS && gpioReadRaw(ENDSTOP_PIN) != LOW) {
+    if (!ENDSTOP_TRIGGERED) {
         Serial.println("error: homing timeout - endstop not triggered");
         enable(false);
+        queueFlush();  // plan from the current position
         _homed = true;
         return;
     }
 
     // Home = X_MAX_MM
-    _stepX = round(X_MAX_MM * STEP_PER_MM);
+    _stepX = lroundf(X_MAX_MM * STEP_PER_MM);
 
     // Back off left
     digitalWrite(X_DIR_PIN, LOW);
-    int32_t backoff = round(HOMING_BACKOFF * STEP_PER_MM);
-    for (int32_t i = 0; i < backoff; i++) {
-        pulseStepX();
-        _stepX--;
-        delayMicroseconds((uint32_t)stepDelayUs);
-    }
+    const int32_t backoff = lroundf(HOMING_BACKOFF * STEP_PER_MM);
+    for (int32_t i = 0; i < backoff; i++) homingStep(false, (uint32_t)stepDelayUs);
 
+    queueFlush();  // plan from the current position
     _homed = true;
-    enable(false);
+    holdMotors();
 }

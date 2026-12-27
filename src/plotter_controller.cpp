@@ -197,7 +197,7 @@ void PlotterController::run() {
 #if KBD_ENABLE
     if (kbd.stopPressed()) {
         State s = state.load();
-        if (s == RUNNING || s == PLAYING_SD || s == PAUSED) {
+        if (s == RUNNING || s == PLAYING_SD || s == PAUSED || s == KNIFE_PIVOT || stepper.isRunning()) {
             psramBuf.clear();
             state.store(IDLE);
             stepper.stop();
@@ -208,6 +208,7 @@ void PlotterController::run() {
 #endif
 
     bool mc = moveComplete.exchange(false);
+            knifeCompReset();  // drop a waiting cut and track the real position
     if (mc) {
         display.setPosition(stepper.currentX(), stepper.currentY());
         Serial.println("ok");
@@ -294,10 +295,6 @@ void PlotterController::run() {
             }
             break;
         }
-
-        case PAUSED:
-            stepper.enable(false);
-            break;
 
         default:
             break;

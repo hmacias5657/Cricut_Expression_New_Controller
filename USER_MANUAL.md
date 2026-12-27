@@ -94,7 +94,7 @@ combined. Size modes (Fit to Page, Fit to Length, Auto Fill) are mutually exclus
 |-----|--------|
 | CUT | Start cutting the currently loaded file (applies multi-cut, modes) |
 | REPEAT LAST | Re-play the PSRAM buffer |
-| STOP (dedicated pin) | Abort running operation, clear buffer, stop motors |
+| STOP (dedicated pin) | Abort running operation, clear buffer, stop moving (motors hold their position) |
 
 #### Menu / Sound
 
@@ -367,8 +367,8 @@ When power is applied, the firmware runs the following sequence in `setup()`:
 ### 5.12 Motion Task (Core 0)
 
 - Creates `motionTask` pinned to Core 0 (stack 8192, priority 1)
-- Runs custom S-curve motion planner + step pulse generator with `vTaskDelay(1)`
-- `evalVelocity()` computes instantaneous velocity in O(1) per tick
+- Plans S-curve moves and buffers up to 512 timed steps; a hardware timer interrupt sends them
+- Switches the motors off after 60 s without activity (`MOTOR_IDLE_TIMEOUT_MS`), never during a job or pause
 
 ### 5.13 Main Loop (Core 1)
 

@@ -72,12 +72,11 @@
 #define HOMING_FEED   500.0f      // mm/min
 #define HOMING_BACKOFF 5.0f       // mm to back off after hitting endstop
 #define HOMING_MAX_STEPS 50000    // safety timeout for homing
-#define MOTION_TICK_HZ 1000       // motion task loop rate (Hz)
 #define STEP_PULSE_US  2          // step pulse width (microseconds)
 
-// S-curve velocity estimation constants
-#define SCURVE_VEL_DT     0.002f  // derivative window (s) for velocity estimation
-#define SCURVE_VEL_DT_MIN 0.0005f // minimum dt for velocity estimation
+#define MIN_STEP_US    25         // shortest time between steps (microseconds)
+#define STEP_BUFFER    512        // steps timed in advance (power of two); 512 = 128 ms at 50 mm/s and 80 steps/mm
+#define MOTOR_IDLE_TIMEOUT_MS 60000  // motors stay powered this long after the last activity
 #define HOMING_MIN_STEP_US 50     // minimum step period during homing (µs)
 
 // Drag knife (swivel blade) compensation

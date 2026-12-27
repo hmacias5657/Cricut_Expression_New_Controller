@@ -1,35 +1,38 @@
 #pragma once
 #include <cstdint>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include "config.h"
+#include "motion_profile.h"
+
+// Motion runs in two stages:
+//   run()   (motion task) works out when each step is due and buffers it.
+//   onTimer (hardware timer interrupt) sends the steps at those times.
+// The position counts only steps that were really sent to the drivers.
 
 struct PlannerMove {
     int32_t targetStepX{0};
     int32_t targetStepY{0};
-    int32_t startStepX{0};
-    int32_t startStepY{0};
     float feedrate{0};       // mm/s
-    float vEntry{0};         // max entry velocity (mm/s) — from junction with previous move
-    float vExit{0};          // max exit velocity (mm/s) — from junction with next move
-    bool dirX{true};
-    bool dirY{true};
 };
 
 class StepperControl {
 public:
     void init();
     void enable(bool en);
-    void setTarget(float x, float y, float feedrate);
+    void setTarget(float x, float y, float feedrate);   // drops queued moves first
     void moveRelative(float dx, float dy, float feedrate);
     void homeX();
     bool isHomed() { return _homed; }
-    bool isRunning() { return _moveActive || _queueCount > 0; }
-    bool queueMove(float x, float y, float feedrate);  // push to ring buffer
+    bool isRunning() const;
+    bool queueMove(float x, float y, float feedrate);   // false if the queue is full
     bool isQueueFull() const { return _queueCount >= PLANNER_BUFFER; }
     bool isQueueEmpty() const { return _queueCount == 0; }
     int queueRemaining() const { return PLANNER_BUFFER - _queueCount; }
-    void queueFlush();  // clear queue + stop
-    void run();
+    void queueFlush();  // stop at once and drop all moves; motors stay powered
+    void run();         // call often from the motion task, in every state
     void stop();
+    void holdMotors();  // restart the idle timeout
     float currentX() { return (float)_stepX / STEP_PER_MM; }
     float currentY() { return (float)_stepY / STEP_PER_MM; }
     float targetX();
@@ -38,58 +41,62 @@ public:
     void setMaxFeedrateOverride(float mm_min) { _maxFeedOverride = mm_min; }
 
 private:
-    bool _homed{false};
+    volatile bool _homed{false};
+    SemaphoreHandle_t _lock{nullptr};  // recursive; guards the planner, not the ISR
 
-    // Step counts (actual position)
-    int32_t _stepX{0};
-    int32_t _stepY{0};
+    // Position in steps actually sent. Written by the ISR while moving.
+    volatile int32_t _stepX{0};
+    volatile int32_t _stepY{0};
 
-    // Move plan
-    int32_t _targetStepX{0};
-    int32_t _targetStepY{0};
-    int32_t _startStepX{0};
-    int32_t _startStepY{0};
-    bool _moveActive{false};
-    bool _dirX{true};  // true = positive direction
-    bool _dirY{true};
+    // Where the last queued move ends, i.e. where the next one starts
+    int32_t _planStepX{0};
+    int32_t _planStepY{0};
+
+    // Where the last buffered move ends
+    int32_t _bufStepX{0};
+    int32_t _bufStepY{0};
+
+    // Move being converted into steps
+    MotionProfile _profile;
+    volatile bool _moveActive{false};
+    int32_t _dx{0}, _dy{0};      // absolute step counts
+    int32_t _major{0};           // steps on the longer axis
+    int32_t _index{0};           // next major step, 1.._major
+    int32_t _err{0};             // Bresenham error for the shorter axis
+    uint32_t _moveBits{0};       // direction bits
+    uint64_t _lastStepUs{0};     // time of the previous step within the move
+    uint32_t _carryUs{0};        // rest of the previous move after its last step
 
     // Runtime max speed cap from potentiometer (mm/min, 0 = disabled)
-    float _maxFeedOverride{0};
+    volatile float _maxFeedOverride{0};
 
-    // S-curve profile (normalised distance 0.._totalDist)
-    float _totalDist{0};        // mm (always positive)
-    float _feedrate{0};         // mm/s
-    uint64_t _moveStartUs{0};   // start time in microseconds
-    uint64_t _lastStepUs{0};    // time of last step pulse
+    // Idle timeout
+    volatile bool _enabled{false};
+    volatile uint32_t _lastActiveMs{0};
 
-    // Profile parameters (times in seconds, distances in mm)
-    // 7-phase S-curve:
-    //   1: jerk +J, accel 0→A
-    //   2: jerk 0,  accel = A
-    //   3: jerk -J, accel A→0
-    //   4: jerk 0,  cruise
-    //   5: jerk -J, accel 0→-A
-    //   6: jerk 0,  accel = -A
-    //   7: jerk +J, accel -A→0
-    float _j, _aMax, _vMax;
-    float _t1, _t2, _t3, _t4, _t5, _t6, _t7;  // phase durations
-    float _s1, _s2, _s3, _s4, _s5, _s6, _s7;  // cumulative distance at end of each phase
-    float _v1, _v2, _v3, _v4, _v5, _v6, _v7;  // velocity at end of each phase
-    float _totalTime;
-
-    void planProfile(float vStart = 0, float vEnd = 0);
-    float evalProfile(float t);
-    float evalVelocity(float t);
-    float velocityTimeInProfile(float v, bool duringAccel) const;  // time offset where velocity = v
-    void pulseStepX();
-    void pulseStepY();
-
-    // Motion planner ring buffer
-    static constexpr int PLANNER_QUEUE_SIZE = PLANNER_BUFFER;
-    PlannerMove _queue[PLANNER_QUEUE_SIZE];
+    // Planner queue
+    PlannerMove _queue[PLANNER_BUFFER];
     int _queueHead{0};
-    int _queueTail{0};
-    int _queueCount{0};
+    volatile int _queueCount{0};
 
-    void dequeueAndStart();  // pop head, plan profile, begin
+    // Step buffer: written by run(), read by the ISR.
+    // Each entry holds the wait before the step in µs plus the EV_* bits.
+    static constexpr uint32_t EV_STEP_X = 1u << 31;
+    static constexpr uint32_t EV_STEP_Y = 1u << 30;
+    static constexpr uint32_t EV_DIR_X  = 1u << 29;  // set = positive
+    static constexpr uint32_t EV_DIR_Y  = 1u << 28;
+    static constexpr uint32_t EV_US     = EV_DIR_Y - 1;
+    uint32_t _steps[STEP_BUFFER];
+    uint32_t _head{0};           // next free entry
+    uint32_t _tail{0};           // next entry to send
+    uint32_t _timerOn{0};
+    uint32_t _flushing{0};
+    uint32_t _inIsr{0};
+
+    bool startNextMove();
+    void pushSteps();
+    void startTimer();
+    void writeDirections(uint32_t bits);
+    void homingStep(bool positive, uint32_t delayUs);
+    static bool onTimer(void* arg);
 };
