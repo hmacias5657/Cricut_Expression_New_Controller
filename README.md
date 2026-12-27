@@ -29,7 +29,7 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
   value, Speed bars (1–5), Pressure bars (1–5), function toggle states, quantity/
   sound/language/units status
 - **Buzzer/beep**: short keypress confirmation, long beep on stop, respects Sound On/Off
-- **Multi-cut auto-replay**: reopens and replays the file for each pass
+- **Multi-cut auto-replay**: replays the loaded file for each pass
 - **Size dial**: defaults to 1.0″ on startup (input source: quadrature encoder)
 - **WiFi credentials editor**: SSID/Password editable from Settings menu via Plotter keyboard text entry, saved to NVS, applied live
 - **STOP button**: Dedicated GPIO pin, read by firmware (not a hardware emergency stop)
@@ -37,17 +37,17 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
 ### Motion & Control
 - **G-code**: G0/G1, G2/G3 (arcs with I,J,R), G4 (dwell), G28 (home), G90/G91,
   M3/M4/M5 (solenoid with S-value pressure), M92 (set position), M114 (report),
-  M0/M1 (pause) - with pause state machine.
+  M0/M1 (pause), M2/M30 (end), G20/G21 (inches/mm).
 - **S-curve motion**: Jerk-limited motion profile (`motion_profile.h`). Every step is timed from the
   profile and sent by a hardware timer, so steps are evenly spaced. Position counts only steps really sent.
   Each move starts and ends at rest. Motors stay powered between moves (`MOTOR_IDLE_TIMEOUT_MS` = 60 s).
 - **Drag knife compensation**: Lift/pivot/lower corner sequence when direction change
-  exceeds `KNIFE_ANGLE_THRESHOLD_DEG` (15°). Pending-move async pattern with `KNIFE_PIVOT`
-  state. Configurable offset (`KNIFE_OFFSET_MM` = 0.75 mm).
+  exceeds `KNIFE_ANGLE_THRESHOLD_DEG` (15°). Configurable offset (`KNIFE_OFFSET_MM` = 0.75 mm).
+- **Ordered jobs**: `job.cpp` turns lines into actions and runs them in order. The blade, dwell, pause
+  and homing always wait until the motion before them has finished.
 - **HPGL**: IN, PU, PD, PA, PR, SP (pen-to-pressure mapping), LT, **SC** (user-unit
   scaling), **IP** (input P1/P2). Auto-detected or forced via `$hpgl`/`$gcode`.
   Compatible with Inkscape HPGL output.
-  **Enhanced HPGL bounding box scan** for Fit to Page/Center Point functions.
 - **SVG parsing**: On-device conversion of SVG `<path>` elements (M/L/H/V/C/S/Q/T/Z)
   plus primitives (`<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>`,
   `<polygon>`). viewBox scaling and quadrature encoder zoom (0.1×–4.0×). Max 2 MB.
@@ -60,7 +60,8 @@ machine UI on a 128×64 OLED display with the original membrane keyboard.
   missing endstop.
 - **Mode transforms**: Portrait (90° rotation), Flip (mirror X), Fit to Page/Length
   (scale from bounding box), Center Point (offset to blade position), Quantity (stack),
-  Auto Fill (tile grid), Line Return (X → 0 after file). All applied in `onMove()`.
+  Auto Fill (tile grid), Line Return (X → 0 after file). Applied to files only, in `job.cpp`.
+  The cut area is measured by a dry run of the file, for every format.
 - **Speed control**: potentiometer with 5-detent snap → feed rate 500–3000 mm/min
 - **Pressure control**: potentiometer with 5-detent snap → solenoid PWM via MOSFET
   (5 kHz, 8-bit, LEDC). Priority: G-code S-value > potentiometer.
@@ -211,7 +212,8 @@ Standard G-code plus `$` system commands:
 | `$upload n:content`   | Upload content to PSRAM buffer    |
 | `$pause`              | Pause playback                    |
 | `$resume`             | Resume playback                   |
-| `$stop`               | Stop playback                     |
+| `$stop`               | Stop at once, lift the blade      |
+| `$cut`                | Start the loaded file, or resume  |
 | `$menu`               | Toggle menu on/off                |
 | `$menu up/down/select/back` | Navigate menu             |
 | `$hpgl`               | Force HPGL mode                   |
@@ -311,8 +313,8 @@ draws at its own pace.
 | 1    | Arduino `loop()`        | Serial, Wi-Fi, file I/O, pots,        |
 |      |                         | keyboard, display, state machine      |
 
-Communication between cores: `std::atomic<bool>` `moveComplete` and `std::atomic<State>` `state`
-with `memory_order_seq_cst`, both private members of `PlotterController`. Solenoid PWM (LEDC) is
+Communication between cores: `std::atomic<State>` `state`, a private member of
+`PlotterController`, and the locked move queue in `StepperControl`. Solenoid PWM (LEDC) is
 hardware-driven; keyboard scanning, beeps, and buttons use non-blocking timestamp-based state machines.
 
 ### Controller Architecture
@@ -379,6 +381,7 @@ Details are in [`Upgrade_Plan.md`](Upgrade_Plan.md), section 3.
 │   ├── stepper.h/cpp       Move queue, timer-driven step output, homing
 │   ├── gcode_parser.h/cpp  G-code interpreter (G0–G4, G28, G90/91, M3–M5, M92, M114 + arcs)
 │   ├── hpgl_parser.h/cpp   HPGL interpreter (IN/PU/PD/PA/PR/SP/LT + SC/IP)
+│   ├── job.h/cpp           Runs files and typed commands in order, modes, copies, pause
 │   ├── knife_comp.h/cpp    Drag knife compensation (lift/pivot/lower corner sequence)
 │   ├── usb_drive.h/cpp     Native USB OTG MSC driver + FAT32 reader + streaming read
 │   ├── psram_buffer.h/cpp  PSRAM file buffer (4 MB pool, overflow error)

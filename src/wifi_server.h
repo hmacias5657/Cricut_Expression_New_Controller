@@ -19,6 +19,14 @@ public:
     // Call again to restart with a new name or password.
     void begin(const char* apSsid, const char* apPass);
     void setCmdCallback(CmdCallback cb) { _cmdCb = cb; }
+
+    // File upload, called from the web server task
+    struct UploadHooks {
+        std::function<bool(size_t size)> begin;  // false = busy or too large
+        std::function<void(const uint8_t* data, size_t len)> data;
+        std::function<void(const char* name)> end;  // nullptr = upload was cut off
+    };
+    void setUploadHooks(const UploadHooks& h) { _upload = h; }
     void broadcast(const char* msg);
     bool handleClient();              // true when address() may have changed
     bool takeApChange(WifiCredentials& out);  // own network changed on the web page
@@ -29,6 +37,8 @@ private:
     AsyncWebServer _server{HTTP_PORT};
     AsyncWebSocket _ws{"/ws"};
     CmdCallback _cmdCb;
+    UploadHooks _upload;
+    AsyncWebServerRequest* _uploading{nullptr};  // web server task only
     bool _hasClient{false};
 
     // Changes from the web page arrive on the web server task and are applied by

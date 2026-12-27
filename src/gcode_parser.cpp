@@ -30,6 +30,8 @@ static void generateArc(float cx, float cy, float startX, float startY,
     float totalAngle = angle1 - angle0;
     if (clockwise && totalAngle > 0) totalAngle -= 2.0f * M_PI;
     if (!clockwise && totalAngle < 0) totalAngle += 2.0f * M_PI;
+    // Ending where it starts means a full circle
+    if (hypotf(endX - startX, endY - startY) < 0.001f) totalAngle = clockwise ? -2.0f * M_PI : 2.0f * M_PI;
 
     int segments = max(4, (int)(fabsf(totalAngle) / (2.0f * M_PI) * GCODE_ARC_SEGMENTS));
     float step = totalAngle / segments;
@@ -38,8 +40,8 @@ static void generateArc(float cx, float cy, float startX, float startY,
     float x = startX, y = startY;
     for (int i = 1; i <= segments; i++) {
         float a = angle0 + step * i;
-        x = cx + r * cosf(a);
-        y = cy + r * sinf(a);
+        x = (i == segments) ? endX : cx + r * cosf(a);
+        y = (i == segments) ? endY : cy + r * sinf(a);
         if (onMove) onMove(x, y, feed);
     }
 }
@@ -53,15 +55,21 @@ static void getArcParams(const char* line, float& i, float& j, float& r) {
 
 void GCodeParser::begin(const Callbacks& cb) {
     _cb = cb;
+    reset(0, 0);
+}
+
+void GCodeParser::reset(float x, float y) {
     _absolute = true;
-    _x = _y = 0;
+    _x = x;
+    _y = y;
     _f = DEFAULT_FEED;
+    _unit = 1.0f;
 }
 
 bool GCodeParser::parseLine(const char* line) {
     // strip whitespace, skip comments and empty lines
     while (*line == ' ') line++;
-    if (!*line || *line == '(' || *line == ';' || *line == '\n' || *line == '\r')
+    if (!*line || *line == '(' || *line == '%' || *line == ';' || *line == '\n' || *line == '\r')
         return true;
 
     int g = (int)getCodeValue(line, 'G', -1);
@@ -73,15 +81,13 @@ bool GCodeParser::parseLine(const char* line) {
         case 1: // linear move
             float x, y, f;
             if (_absolute) {
-                x = getCodeValue(line, 'X', _x);
-                y = getCodeValue(line, 'Y', _y);
+                x = getCodeValue(line, 'X', _x / _unit) * _unit;
+                y = getCodeValue(line, 'Y', _y / _unit) * _unit;
             } else {
-                x = _x + getCodeValue(line, 'X', 0);
-                y = _y + getCodeValue(line, 'Y', 0);
+                x = _x + getCodeValue(line, 'X', 0) * _unit;
+                y = _y + getCodeValue(line, 'Y', 0) * _unit;
             }
-            f = getCodeValue(line, 'F', _f);
-            x = constrain(x, 0.0f, X_MAX_MM);
-            y = constrain(y, 0.0f, Y_MAX_MM);
+            f = getCodeValue(line, 'F', _f / _unit) * _unit;
             _x = x; _y = y; _f = f;
             if (_cb.onMove) _cb.onMove(x, y, f);
             return true;
@@ -90,22 +96,23 @@ bool GCodeParser::parseLine(const char* line) {
         case 3: { // counter-clockwise arc
             float x, y, f, i, j, r;
             if (_absolute) {
-                x = getCodeValue(line, 'X', _x);
-                y = getCodeValue(line, 'Y', _y);
+                x = getCodeValue(line, 'X', _x / _unit) * _unit;
+                y = getCodeValue(line, 'Y', _y / _unit) * _unit;
             } else {
-                x = _x + getCodeValue(line, 'X', 0);
-                y = _y + getCodeValue(line, 'Y', 0);
+                x = _x + getCodeValue(line, 'X', 0) * _unit;
+                y = _y + getCodeValue(line, 'Y', 0) * _unit;
             }
-            f = getCodeValue(line, 'F', _f);
+            f = getCodeValue(line, 'F', _f / _unit) * _unit;
             getArcParams(line, i, j, r);
-            x = constrain(x, 0.0f, X_MAX_MM);
-            y = constrain(y, 0.0f, Y_MAX_MM);
+            i *= _unit; j *= _unit; r *= _unit;
             if (r != 0) {
                 // R method: compute center from start/end/radius
                 float dx = x - _x;
                 float dy = y - _y;
                 float distSq = dx * dx + dy * dy;
+                if (distSq < 1e-6f) return true;  // no direction to bend in
                 float h = sqrtf(fmaxf(0, r * r - distSq / 4.0f));
+                if (r < 0) h = -h;                // the long way round
                 float mx = (_x + x) / 2.0f;
                 float my = (_y + y) / 2.0f;
                 float px = -dy / sqrtf(distSq) * h;
@@ -120,9 +127,10 @@ bool GCodeParser::parseLine(const char* line) {
             }
             float cx = _x + i;
             float cy = _y + j;
+            const float startX = _x, startY = _y;
             _x = x; _y = y; _f = f;
             if (_cb.onMove) {
-                generateArc(cx, cy, _x - i, _y - j, x, y, g == 2, f, _cb.onMove);
+                generateArc(cx, cy, startX, startY, x, y, g == 2, f, _cb.onMove);
             }
             return true;
         }
@@ -135,8 +143,12 @@ bool GCodeParser::parseLine(const char* line) {
         }
 
         case 17: // XY plane (default)
-        case 20: // inches mode (ignored)
-        case 21: // mm mode (default)
+            return true;
+        case 20: // inches
+            _unit = 25.4f;
+            return true;
+        case 21: // mm (default)
+            _unit = 1.0f;
             return true;
 
         case 28: // home
@@ -162,9 +174,11 @@ bool GCodeParser::parseLine(const char* line) {
     switch (m) {
         case 0: // program pause
         case 1: // optional stop
-        case 2: // program end
-            _x = _y = 0;
             if (_cb.onPause) _cb.onPause();
+            return true;
+        case 2: // program end
+        case 30:
+            if (_cb.onEnd) _cb.onEnd();
             return true;
 
         case 3: // solenoid on (spindle CW)

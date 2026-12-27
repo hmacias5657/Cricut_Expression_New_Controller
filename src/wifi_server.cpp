@@ -29,6 +29,13 @@ form input:not([type=checkbox]){width:100%;background:#111;color:#eee;border:1px
 <button onclick="sendCmd('M5')">Pen Up</button>
 <button onclick="sendCmd('?')">Report</button>
 </div>
+<label>Loaded file</label>
+<div class=row>
+<button onclick="sendCmd('$cut')">Start</button>
+<button onclick="sendCmd('$pause')">Pause</button>
+<button onclick="sendCmd('$resume')">Resume</button>
+<button onclick="sendCmd('$stop')">Stop</button>
+</div>
 <label>Send GCode</label>
 <textarea id=gcode>G21
 G90
@@ -42,7 +49,7 @@ M5</textarea>
 <button onclick="runGcode()">Send</button>
 <button onclick="document.getElementById('file').click()">Upload File</button>
 </div>
-<input type=file id=file accept=".gcode,.nc,.txt" onchange="uploadFile(this)">
+<input type=file id=file accept=".gcode,.gco,.nc,.txt,.svg,.hpgl,.plt" hidden onchange="uploadFile(this)">
 <label>Log</label>
 <div id=log></div>
 
@@ -71,7 +78,14 @@ ws.onopen=function(){log('Connected')};
 function log(m){const l=document.getElementById('log');l.textContent+=m+'\n';l.scrollTop=l.scrollHeight}
 function sendCmd(c){ws.send(c)}
 function runGcode(){sendCmd(document.getElementById('gcode').value)}
-function uploadFile(input){const f=input.files[0];if(!f)return;const r=new FileReader;r.onload=function(e){sendCmd('$upload '+f.name+':'+e.target.result)};r.readAsText(f)}
+async function uploadFile(input){
+ const f=input.files[0];if(!f)return;
+ input.value='';log('Uploading '+f.name+'…');
+ try{
+  const r=await fetch('/upload?name='+encodeURIComponent(f.name),{method:'POST',headers:{'X-Plotter':'1','Content-Type':'application/octet-stream'},body:f});
+  log(r.ok?f.name+' is loaded. Press Start to cut it.':'Upload failed: '+await r.text());
+ }catch(e){log('Upload failed. No answer from the plotter.')}
+}
 const $=id=>document.getElementById(id);
 function show(id,box){$(id).type=box.checked?'text':'password'}
 let filled=false;
@@ -275,6 +289,28 @@ void PlotterServer::setupPages() {
     _server.on("/", HTTP_GET, [](AsyncWebServerRequest* r) {
         r->send_P(200, "text/html", INDEX_HTML);
     });
+    _server.on("/upload", HTTP_POST,
+        [this](AsyncWebServerRequest* r) {
+            if (_uploading != r) {
+                r->send(409, "text/plain", "The plotter is busy, or the file is empty or larger than 4 MB.");
+                return;
+            }
+            _uploading = nullptr;
+            _upload.end(r->hasParam("name") ? r->getParam("name")->value().c_str() : "upload");
+            r->send(200, "text/plain", "OK");
+        },
+        nullptr,
+        [this](AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, size_t total) {
+            if (index == 0 && !_uploading && r->hasHeader("X-Plotter") && _upload.begin(total)) {
+                _uploading = r;
+                r->onDisconnect([this, r]() {
+                    if (_uploading != r) return;
+                    _uploading = nullptr;
+                    _upload.end(nullptr);
+                });
+            }
+            if (_uploading == r) _upload.data(data, len);
+        });
     _server.on("/wifi", HTTP_GET, [this](AsyncWebServerRequest* r) { onWifiStatus(r); });
     _server.on("/wifi", HTTP_POST, [this](AsyncWebServerRequest* r) { onWifiSave(r); });
     _ws.onEvent([this](AsyncWebSocket* s, AsyncWebSocketClient* c, AwsEventType t,

@@ -22,7 +22,7 @@ public:
     void enable(bool en);
     void setTarget(float x, float y, float feedrate);   // drops queued moves first
     void moveRelative(float dx, float dy, float feedrate);
-    void homeX();
+    bool homeX();       // blocks; false if the endstop was not reached or STOP was pressed
     bool isHomed() { return _homed; }
     bool isRunning() const;
     bool queueMove(float x, float y, float feedrate);   // false if the queue is full

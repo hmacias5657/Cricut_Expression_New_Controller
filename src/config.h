@@ -37,6 +37,7 @@
 #define DEFAULT_PRESSURE  50        // percent
 #define SOLENOID_UP   LOW
 #define SOLENOID_DOWN HIGH
+#define SOLENOID_SETTLE_MS 80    // wait after raising or lowering the blade
 
 // Potentiometer for cutter pressure (ADC input)
 #define POT_PIN          1       // ADC1 (ADC2 does not work with WiFi on)

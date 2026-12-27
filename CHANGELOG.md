@@ -381,6 +381,8 @@ Build number is managed automatically via `scripts/versioning.py`.
 - Dual ESP32 board footprint for 25.40 mm and 22.86 mm row spacing
 - `src/pin_check.h`: the build fails if a pin in `config.h` is invalid on the ESP32-S3-N16R8 or used twice
 - Web page: connect the plotter to your Wi-Fi, and change its own network name and password
+- Web page: Start, Pause, Resume and Stop, and uploads of files up to 4 MB
+- `$cut` command, `G20`/`G21` units and `M30`
 
 ### Changed
 - `README.md` and `USER_MANUAL.md` now describe the new hardware: N16R8 board, 0.9° motors, original SSD1325 display, new GPIO wiring
@@ -392,6 +394,10 @@ Build number is managed automatically via `scripts/versioning.py`.
 - Motors stay powered between moves and during a pause, and switch off after 60 s without activity
 - STOP also works during blade pivots and mat load/unload, and leaves the motors holding
 - Wi-Fi: the plotter's own network always stays on, also when joined to another one
+- Jobs run in order (`job.cpp`): the blade, dwell and pause wait for the motion before them
+- STOP and pause lift the blade; CUT continues a paused job; the file stays loaded after a job
+- Size, layout modes and copies apply to files, not to typed commands
+- Serial answers `ok` for every accepted line
 - Buzzer enabled on GPIO 46, LEDC channel 2 (channel 1 shares a timer with the solenoid)
 
 ### Removed
@@ -409,6 +415,13 @@ Build number is managed automatically via `scripts/versioning.py`.
 - Blade pivots and mat load/unload moves never ran
 - Web page script stopped with an error, so none of its buttons worked
 - IP address on the display was read from freed memory
+- File playback stopped after the first move
+- Arcs started from the wrong point and lost segments when the move queue was full
+- Raising the blade set the pressure of all later cuts to 0
+- Converted SVG files never lowered the blade, and conversion ran out of memory
+- Quantity and Auto Fill cut every copy in the same place
+- HPGL: only the first point of a list was used, `PR` mixed up units and `SC` values were read in the wrong order
+- Failed homing counted as homed, and STOP was ignored while homing
 - Typing a 32nd on-screen character wrote one byte past the text buffer
 
 ### Known Issues

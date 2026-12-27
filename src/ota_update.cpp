@@ -7,8 +7,7 @@ extern PlotterController ctrl;
 // ─── Firmware update via USB pendrive ──────────────────────────
 
 void performFirmwareUpdate(const char* path, USBDrive& usbDrive, PlotterDisplay& display) {
-    ctrl.getState().store(IDLE);
-    ctrl.getStepper().stop();
+    ctrl.stopJob();
 
     display.showFwUpdate("Opening...", 0);
     display.update();

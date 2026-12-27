@@ -92,9 +92,9 @@ combined. Size modes (Fit to Page, Fit to Length, Auto Fill) are mutually exclus
 
 | Key | Action |
 |-----|--------|
-| CUT | Start cutting the currently loaded file (applies multi-cut, modes) |
+| CUT | Start cutting the currently loaded file (applies multi-cut, modes), or continue after a pause |
 | REPEAT LAST | Re-play the PSRAM buffer |
-| STOP (dedicated pin) | Abort running operation, clear buffer, stop moving (motors hold their position) |
+| STOP (dedicated pin) | Stop at once and lift the blade. Motors hold their position and the file stays loaded |
 
 #### Menu / Sound
 
@@ -187,7 +187,7 @@ with `*`). Choose "SSID" or "Password" to enter text edit mode using the Plotter
 keyboard (see §2.2 Text Editing Mode above). Select "Save" to write credentials
 to NVS and restart the Wi-Fi access point with the new settings. These settings are for the
 plotter's own network. The keyboard has no keys for symbols such as `!`, `@` or `_`, so the web
-page is the easier way (see §7.1).
+page is the easier way (see §7.2).
 
 **Settings Persistence**: Language, Units, Mat Size, and Character Images settings
 are saved to NVS automatically whenever you change them. They are restored on the
@@ -235,7 +235,7 @@ build number auto-increments on every successful compilation via
 | `HOMING_BACKOFF` | 5.0 | Back-off distance after endstop hit (mm) |
 
 G-code moves are clamped to the `X_MAX_MM` × `Y_MAX_MM` rectangle (see
-`onMove()` in `src/plotter_controller.cpp`).
+`onMove()` in `src/job.cpp`).
 
 ### 4.2 Mat Dimensions (Plotter Mode)
 
@@ -327,7 +327,6 @@ When power is applied, the firmware runs the following sequence in `setup()`:
 - Wires all callbacks (`onMove`, `onSolenoid`, `onHome`, `onReport`, `onFile`,
   `onError`)
 - Registers G2/G3 arc interpolation callback
-- Initialises drag knife compensation (`knifeCompReset()`)
 - Prints `HPGL ready`
 
 ### 5.6 Plotter UI State
@@ -389,9 +388,8 @@ loop iteration:
    8. pollUSB()           — poll USB host events, periodic health check
    9. Display update      — error view / menu / status view
    10. STOP check          — abort if STOP pin pulled low
-   11. moveComplete check  — print "ok" when move finishes (atomic read)
-   12. State machine      — DWELL, PLAYING_SD (multi-cut loop), PAUSED,
-       KNIFE_PIVOT (knife compensation), PostCutAction continuation
+   11. pumpCommands()      — hand waiting serial and web commands to the job runner
+   12. job.update()        — read the file ahead, run moves, blade, dwell, pause, copies
 ```
 
 ---
@@ -402,7 +400,8 @@ loop iteration:
 
 Supported commands: `G0`/`G1` (move), `G2`/`G3` (clockwise/counter-clockwise
 arcs with I,J center offsets or R radius), `G4` (dwell), `G28` (home),
-`G90`/`G91` (absolute/relative), `M3`/`M4`/`M5` (solenoid with S-value),
+`G20`/`G21` (inches/mm), `G90`/`G91` (absolute/relative), `M0`/`M1` (pause, continue
+with CUT), `M2`/`M30` (end), `M3`/`M4`/`M5` (solenoid with S-value),
 `M92` (set position), `M114` (report).
 
 Arcs are interpolated as line segments (`GCODE_ARC_SEGMENTS = 64` per full circle).
@@ -429,7 +428,7 @@ encoder (0.1×–4.0×). Smooth bezier (`S`/`T`) correctly mirrors the previous
 control point for tangent-continuous joins.
 
 Multi-cut SVG plots save the converted G-code to `/GCODE/BASENAME_M##.GCO` on
-the USB drive; subsequent passes replay from the cached file.
+the USB drive for later use.
 
 ### 6.4 Drag Knife Compensation
 
@@ -457,7 +456,8 @@ compensation layer. The `KNIFE_ANGLE_THRESHOLD_DEG` (default 15°) and
 | `$upload name:content` | Upload file to PSRAM buffer |
 | `$pause` | Pause playback |
 | `$resume` | Resume playback |
-| `$stop` | Stop playback, clear buffer |
+| `$stop` | Stop at once and lift the blade. The file stays loaded |
+| `$cut` | Start the loaded file, or resume when paused |
 | `$menu` | Toggle menu on/off |
 | `$menu up/down/select/back` | Navigate menu |
 | `$hpgl` | Force HPGL mode |
@@ -465,7 +465,15 @@ compensation layer. The `KNIFE_ANGLE_THRESHOLD_DEG` (default 15°) and
 | `$status` | Dump PlotterState as JSON (mode, speed, pressure, position, state, zoom) |
 | `?` | Report position + pressure |
 
-### 7.1 Wi-Fi Setup from a Browser
+### 7.1 Cutting from a Browser
+
+**Upload File** accepts G-code, HPGL and SVG files up to 4 MB (SVG 2 MB). Then use **Start**,
+**Pause**, **Resume** and **Stop**. Pausing finishes the last few moves already sent and lifts the
+blade. If the machine is not homed yet, it homes first.
+
+Over serial, each G-code or HPGL line is answered with `ok` once it is accepted.
+
+### 7.2 Wi-Fi Setup from a Browser
 
 1. Connect your phone or computer to the plotter's network (`PlotterAP`, password `plotter123`).
 2. Open `http://192.168.4.1`.

@@ -3,7 +3,8 @@
 #include <cstring>
 #include "config.h"
 #include "stepper.h"
-#include "knife_comp.h"
+#include <deque>
+#include <mutex>
 #include "gcode_parser.h"
 #include "hpgl_parser.h"
 #include "usb_drive.h"
@@ -35,14 +36,13 @@ void processLine(const char* line, size_t len) {
         } else if (strcmp(line, "$files") == 0) {
             ctrl.getUSBDrive().listFiles(Serial);
         } else if (strcmp(line, "$pause") == 0) {
-            if (ctrl.getState().load() == PLAYING_SD) { ctrl.getState().store(PAUSED); }
+            ctrl.getJob().pause();
         } else if (strcmp(line, "$resume") == 0) {
-            if (ctrl.getState().load() == PAUSED) { ctrl.getState().store(PLAYING_SD); }
+            ctrl.getJob().resume();
         } else if (strcmp(line, "$stop") == 0) {
-            ctrl.getPSRAMBuffer().clear();
-            ctrl.getState().store(IDLE);
-            ctrl.getStepper().stop();
-            knifeCompReset();
+            ctrl.stopJob();
+        } else if (strcmp(line, "$cut") == 0) {
+            ctrl.startCut();
         } else if (strcmp(line, "$pressure") == 0) {
             int pct = (ctrl.getGCodePressure() >= 0) ? ctrl.getGCodePressure() : ctrl.getPotPressure();
             Serial.printf("// pressure: %d%%\n", pct);
@@ -67,7 +67,7 @@ void processLine(const char* line, size_t len) {
                           ctrl.getPlotterState().mode, ctrl.getPlotterState().speedLevel, ctrl.getPlotterState().pressureLevel,
                           ctrl.getStepper().currentX(), ctrl.getStepper().currentY(), (int)ctrl.getState().load(), ctrl.getCurrentZoom());
         } else if (strcmp(line, "$help") == 0) {
-            Serial.println("$upload $files $pause $resume $stop $pressure $menu $hpgl $gcode $status");
+            Serial.println("$upload $files $cut $pause $resume $stop $pressure $menu $hpgl $gcode $status");
         }
         return;
     }
@@ -77,21 +77,77 @@ void processLine(const char* line, size_t len) {
         return;
     }
 
-    // Auto-detect HPGL vs G-code
-    bool isHPGL = ctrl.getHpglMode();
-    if (!isHPGL) {
-        // Heuristic: line starts with 2 uppercase letters (HPGL command)
-        const char* s = line;
-        while (*s == ' ' || *s == '\t') s++;
-        if (isupper((unsigned char)s[0]) && isupper((unsigned char)s[1])) {
-            isHPGL = true;
+    ctrl.getJob().line(line);
+}
+
+// ─── Command queue ───────────────────────────────────────────
+//
+// Typed commands wait here until the job runner has room. '$' and '?'
+// commands skip the queue, so $stop and $resume always work.
+
+struct Command {
+    String text;
+    bool   serial;  // answer "ok"
+};
+static std::deque<Command> commands;
+static constexpr size_t MAX_COMMANDS = 128;
+
+// Messages from the web server, which runs in its own task
+static std::mutex remoteLock;
+static std::deque<String> remote;
+
+static void receiveLine(const String& text, bool serial) {
+    const char* p = text.c_str();
+    while (*p == ' ' || *p == '\t') p++;
+    if (!*p) return;
+    if (*p == '$' || *p == '?') {
+        processLine(p, strlen(p));
+    } else if (commands.size() < MAX_COMMANDS) {
+        commands.push_back({String(p), serial});
+    } else {
+        Serial.println("error: too many commands waiting");
+    }
+}
+
+void clearCommands() {
+    commands.clear();
+}
+
+void pumpCommands() {
+    while (true) {
+        String msg;
+        {
+            std::lock_guard<std::mutex> g(remoteLock);
+            if (remote.empty()) break;
+            msg = remote.front();
+            remote.pop_front();
         }
+        if (msg.startsWith("$upload ")) {
+            processLine(msg.c_str(), msg.length());
+            continue;
+        }
+        int from = 0;
+        while (from < (int)msg.length()) {
+            int to = msg.indexOf('\n', from);
+            if (to < 0) to = msg.length();
+            String one = msg.substring(from, to);
+            one.trim();
+            receiveLine(one, false);
+            from = to + 1;
+        }
+        ctrl.getWiFiServer().broadcast(msg.c_str());
     }
 
-    if (isHPGL) {
-        ctrl.getHPGLParser().parseLine(line);
-    } else {
-        ctrl.getGCodeParser().parseLine(line);
+    JobRunner& job = ctrl.getJob();
+    while (!commands.empty() && job.acceptsLine()) {
+        const Command c = commands.front();
+        commands.pop_front();
+        if (job.playing()) {
+            Serial.println("error: busy playing a file");
+            continue;
+        }
+        processLine(c.text.c_str(), c.text.length());
+        if (c.serial) Serial.println("ok");
     }
 }
 
@@ -107,6 +163,11 @@ void handleUpload(const char* data, size_t dataLen) {
     filename[len] = '\0';
     const char* content = colon + 1;
     size_t contentLen = dataLen - (content - data);
+
+    if (ctrl.getJob().busy() || !ctrl.claimBuffer()) {
+        Serial.println("error: busy, stop the job first");
+        return;
+    }
 
     // Buffer into PSRAM
     if (!ctrl.getPSRAMBuffer().isReady()) {
@@ -125,6 +186,7 @@ void handleUpload(const char* data, size_t dataLen) {
         return;
     }
     ctrl.setCurrentFilePath(filename);
+    ctrl.setUploaded();
     Serial.printf("// buffered %s (%zu bytes) in PSRAM\n", filename, contentLen);
 
     // Optionally save to USB drive if available
@@ -134,13 +196,10 @@ void handleUpload(const char* data, size_t dataLen) {
     }
 }
 
+// Runs in the web server task: only stores the message for the main loop.
 void onWiFiCmd(const char* msg, size_t len) {
-    if (strncmp(msg, "$upload ", 8) == 0) {
-        processLine(msg, len);
-        return;
-    }
-    processLine(msg);
-    ctrl.getWiFiServer().broadcast(msg);
+    std::lock_guard<std::mutex> g(remoteLock);
+    if (remote.size() < 16) remote.push_back(String(msg, len));
 }
 
 void handleSerial() {
@@ -150,7 +209,7 @@ void handleSerial() {
             size_t idx = ctrl.getSerialIdx();
             char* buf = ctrl.getSerialBuf();
             buf[idx] = '\0';
-            if (idx > 0) processLine(buf);
+            if (idx > 0) receiveLine(String(buf), true);
             ctrl.setSerialIdx(0);
         } else if (c != '\r' && ctrl.getSerialIdx() < GCODE_LINE_MAX - 1) {
             char* buf = ctrl.getSerialBuf();

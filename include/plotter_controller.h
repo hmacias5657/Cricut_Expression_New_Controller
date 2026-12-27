@@ -8,6 +8,7 @@
 #include "config.h"
 #include "plotter_ui.h"
 #include "stepper.h"
+#include "job.h"
 #include "gcode_parser.h"
 #include "hpgl_parser.h"
 #include "usb_drive.h"
@@ -33,8 +34,7 @@ public:
 
     // Accessor methods for components when needed
     StepperControl& getStepper() { return stepper; }
-    GCodeParser& getGCodeParser() { return parser; }
-    HPGLParser& getHPGLParser() { return hpgl; }
+    JobRunner& getJob() { return job; }
     USBDrive& getUSBDrive() { return usbDrive; }
     PSRAMBuffer& getPSRAMBuffer() { return psramBuf; }
     PlotterServer& getWiFiServer() { return wifiServer; }
@@ -46,9 +46,6 @@ public:
 
     // State accessors
     std::atomic<State>& getState() { return state; }
-    std::atomic<bool>& getMoveComplete() { return moveComplete; }
-    unsigned long getDwellUntil() const { return dwellUntil; }
-    void setDwellUntil(unsigned long value) { dwellUntil = value; }
     unsigned long getLastKbdScan() const { return lastKbdScan; }
     void setLastKbdScan(unsigned long value) { lastKbdScan = value; }
     bool getSolenoidOn() const { return solenoidOn; }
@@ -71,25 +68,9 @@ public:
     bool getHpglMode() const { return hpglMode; }
     void setHpglMode(bool value) { hpglMode = value; }
 
-    // SVG plotting accessors
-    bool getSvgPlotting() const { return svgPlotting; }
-    void setSvgPlotting(bool value) { svgPlotting = value; }
-    float getSvgPrevX() const { return svgPrevX; }
-    void setSvgPrevX(float value) { svgPrevX = value; }
-    float getSvgPrevY() const { return svgPrevY; }
-    void setSvgPrevY(float value) { svgPrevY = value; }
-    bool getSvgBbValid() const { return svgBbValid; }
-    void setSvgBbValid(bool value) { svgBbValid = value; }
-
-    // File playback accessors
-    size_t getFilePlayOffset() const { return filePlayOffset; }
-    void setFilePlayOffset(size_t value) { filePlayOffset = value; }
+    // Last file
     const char* getCurrentFilePath() const { return currentFilePath; }
     void setCurrentFilePath(const char* path);
-
-    // Multi-cut tracking
-    int getMultiCutPass() const { return multiCutPass; }
-    void setMultiCutPass(int value) { multiCutPass = value; }
 
     // Beep state
     bool getBeeping() const { return beeping; }
@@ -103,17 +84,9 @@ public:
     const int* getBeepPatternPtr() const { return beepPatternPtr; }
     void setBeepPatternPtr(const int* value) { beepPatternPtr = value; }
 
-    // Post cut action
-    PostCutAction getPostCutAction() const { return postCutAction; }
-    void setPostCutAction(PostCutAction value) { postCutAction = value; }
-
     // Shift mode
     int getShiftMode() const { return shiftMode; }
     void setShiftMode(int value) { shiftMode = value; }
-
-    // Mode transform state
-    const ModeXForm& getModeXform() const { return modeXform; }
-    void setModeXform(const ModeXForm& value) { modeXform = value; }
 
     // Exposed for serial_cmd.cpp (write access to serial buffer)
     char* getSerialBuf() { return serialBuf; }
@@ -122,20 +95,20 @@ public:
     void setCurrentZoom(float value) { currentZoom = value; }
 
     // Public callbacks
-    void onSolenoid(bool on, float pressure);
     void onReport();
-    void setupModeTransforms();
 
     // Public helpers
     void beep(int freq, int duration);
     void startCut();
+    void stopJob();
+    bool claimBuffer();
+    void setUploaded() { uploaded = true; }
     void usbError(const char* msg);
 
 private:
     // Global object instances
     StepperControl stepper;
-    GCodeParser parser;
-    HPGLParser hpgl;
+    JobRunner job;
     USBDrive usbDrive;
     PSRAMBuffer psramBuf;
     PlotterServer wifiServer;
@@ -150,8 +123,6 @@ private:
 
     // State machine
     std::atomic<State> state{IDLE};
-    std::atomic<bool> moveComplete{false};
-    unsigned long dwellUntil = 0;
 
     // Keyboard scan timing
     unsigned long lastKbdScan = 0;
@@ -166,20 +137,11 @@ private:
     bool menuActive = false;
     bool hpglMode = false;  // explicit HPGL mode; auto-detect when false
 
-    // SVG plotting state
-    bool svgPlotting = false;       // tracks whether SVG plotting is in progress
-    float svgPrevX = 0, svgPrevY = 0; // last SVG pen position
-    bool svgBbValid = false;        // whether SVG bounding box has been computed
-
+    bool svgPenDown = false;        // while converting an SVG
     char gcodePath[64] = "";           // G-code filename generated from SVG
-    float svgBbMinX = 0, svgBbMinY = 0, svgBbMaxX = 0, svgBbMaxY = 0; // SVG bbox
-
-    // File playback from PSRAM buffer
-    size_t filePlayOffset = 0;   // current read position in psramBuf
+    std::atomic<bool> receiving{false};  // the web server task owns the file buffer
+    bool uploaded = false;          // file came from serial or Wi-Fi, not from USB
     char currentFilePath[80] = "";
-
-    // Multi-cut tracking
-    int multiCutPass = 0;
 
     // Non-blocking beep state
     bool beeping = false;
@@ -188,14 +150,8 @@ private:
     int beepPatternIdx = 0;
     const int* beepPatternPtr = nullptr;
 
-    // Non-blocking post-cut action state
-    PostCutAction postCutAction = POST_NONE;
-
     // Shift/character sequencing
     int shiftMode = 0; // 0=normal, 1=shift, 2=shift-lock
-
-    // --- Mode/Function Transform State ---
-    ModeXForm modeXform;
 
     // Magnification (SVG zoom) — defaults to 1.0x on startup
     float currentZoom = MAG_DEFAULT;
@@ -203,33 +159,23 @@ private:
     // Quadrature encoder state
     uint8_t encPrev = 0;
 
-    // Forward declarations for callback implementations
-    void setupCallbacks();
-    
-    // G-code callback implementations
-    void onMove(float x, float y, float f);
-    void onSetSpeed(float f);
-    void onHome();
-    void onDwell(unsigned long ms);
+    bool home();
+    void setPen(bool on, float pressure);
     void onError(const char* msg);
-    void onFile(const char* filename);
     
     // Helper functions
-    void processLine(const char* line, size_t len = 0);
-    void handleUpload(const char* data, size_t dataLen);
-    void plotSVG(const char* path);
+    void playBuffer();
+    void setupUpload();
+    bool convertSVG(const char* path);
     void handleButtons();
     void handlePlotterKey(int key);
     void beepError();
     void updateBeep();
     void handleKeyboard();
-    void playFileFromBuffer();
-    void applyMoveTransform(float &x, float &y);
     void buildGcodePath(const char* svgPath, float zoom, char* out, size_t outSize);
     void svgMoveTo(float x, float y);
     void svgLineTo(float x, float y);
     void svgPenUp();
-    void scanBoundingBox();
     void onMenuPlot(const char* path);
     void onFwUpdate(const char* path);
 };

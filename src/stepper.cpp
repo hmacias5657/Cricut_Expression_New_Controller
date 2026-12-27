@@ -302,6 +302,15 @@ void StepperControl::run() {
 // Endstop is on the right side at X_MAX_MM. Home = rightmost,
 // then back off to release the switch. Blocks until done.
 
+// The main loop, which normally checks this key, waits while homing.
+static bool stopKeyPressed() {
+#if KBD_ENABLE && KBD_STOP >= 0
+    return digitalRead(KBD_STOP) == LOW;
+#else
+    return false;
+#endif
+}
+
 void StepperControl::homingStep(bool positive, uint32_t delayUs) {
     gpioSet(X_STEP_PIN, true);
     delayMicroseconds(STEP_PULSE_US);
@@ -310,7 +319,7 @@ void StepperControl::homingStep(bool positive, uint32_t delayUs) {
     delayMicroseconds(delayUs);
 }
 
-void StepperControl::homeX() {
+bool StepperControl::homeX() {
     Guard g(_lock);
     queueFlush();
     _homed = false;
@@ -322,17 +331,15 @@ void StepperControl::homeX() {
     if (stepDelayUs < HOMING_MIN_STEP_US) stepDelayUs = HOMING_MIN_STEP_US;
 
     int32_t steps = 0;
-    while (steps < HOMING_MAX_STEPS && !ENDSTOP_TRIGGERED) {
+    while (steps < HOMING_MAX_STEPS && !ENDSTOP_TRIGGERED && !stopKeyPressed()) {
         homingStep(true, (uint32_t)stepDelayUs);
         steps++;
     }
 
     if (!ENDSTOP_TRIGGERED) {
-        Serial.println("error: homing timeout - endstop not triggered");
-        enable(false);
+        Serial.println("error: homing stopped - endstop not triggered");
         queueFlush();  // plan from the current position
-        _homed = true;
-        return;
+        return false;
     }
 
     // Home = X_MAX_MM
@@ -346,4 +353,5 @@ void StepperControl::homeX() {
     queueFlush();  // plan from the current position
     _homed = true;
     holdMotors();
+    return true;
 }

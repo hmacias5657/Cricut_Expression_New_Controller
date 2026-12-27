@@ -17,11 +17,9 @@ public:
         ErrorCb onError;
     };
 
-    struct HPGLBBox { float minX, minY, maxX, maxY; bool valid; };
-
     void begin(const Callbacks& cb);
     bool parseLine(const char* line);
-    HPGLBBox hpglScanBBox(const uint8_t* buf, size_t len);
+    void reset();
 
     float currentX() const { return _x; }
     float currentY() const { return _y; }
@@ -31,16 +29,20 @@ private:
     Callbacks _cb;
     float _x{0}, _y{0};
     bool  _penDown{false};
+    bool  _relative{false};  // after PR
     int   _pen{1};
     float _speed{1000.0f};
 
     // User-unit scaling (SC and IP commands)
     float _scale{HPGL_DEFAULT_SCALE};
+    float _ipX{0}, _ipY{0};
     float _ipW{HPGL_DEFAULT_IP_W};
     float _ipH{HPGL_DEFAULT_IP_H};
     float _scX1{0}, _scY1{0}, _scX2{1}, _scY2{1};
     bool  _scSet{false};
 
-    float hpglToMM(float hpgl) const;
+    float xToMM(float x) const;
+    float yToMM(float y) const;
     void  executeMove(float x, float y);
+    void  movePairs(const char* a);
 };

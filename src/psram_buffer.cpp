@@ -4,6 +4,10 @@
 #include <string.h>
 
 bool PSRAMBuffer::begin() {
+    if (_buf) {  // already allocated
+        clear();
+        return true;
+    }
     _capacity = DEFAULT_CAPACITY;
 #if BOARD_HAS_PSRAM
     _buf = (uint8_t*)ps_malloc(_capacity);
