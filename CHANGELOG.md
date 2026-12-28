@@ -381,6 +381,7 @@ Build number is managed automatically via `scripts/versioning.py`.
 - Dual ESP32 board footprint for 25.40 mm and 22.86 mm row spacing
 - `src/pin_check.h`: the build fails if a pin in `config.h` is invalid on the ESP32-S3-N16R8 or used twice
 - Web page: connect the plotter to your Wi-Fi, and change its own network name and password
+- Web page address on your own Wi-Fi: `http://cplotter.local` or `http://<ip>/CPlotter`
 - Web page: Start, Pause, Resume and Stop, and uploads of files up to 4 MB
 - `$cut` command, `G20`/`G21` units and `M30`
 

@@ -177,7 +177,7 @@ Run the test suite:
 
 Connect to the `PlotterAP` Wi-Fi network (password `plotter123`) and open `http://192.168.4.1` in a browser.
 There you can connect the plotter to your own Wi-Fi and replace the default password. Do change it: anyone on the
-plotter's network can control the machine.
+plotter's network can control the machine. On your own Wi-Fi, open `http://cplotter.local` or `http://<ip>/CPlotter`.
 
 ## Configuration
 

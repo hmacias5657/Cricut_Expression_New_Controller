@@ -1,10 +1,11 @@
 #include "wifi_server.h"
 #include <Preferences.h>
+#include <ESPmDNS.h>
 
 static const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <!DOCTYPE html><html><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ESP32 Plotter</title>
+<title>CPlotter</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:sans-serif;background:#222;color:#eee;padding:16px}
@@ -22,7 +23,7 @@ form input:not([type=checkbox]){width:100%;background:#111;color:#eee;border:1px
 .msg{margin:8px 0;min-height:1.2em}
 </style>
 </head><body>
-<h1>ESP32 GCode Plotter</h1>
+<h1>CPlotter</h1>
 <div class=row>
 <button onclick="sendCmd('G28')">Home</button>
 <button onclick="sendCmd('M3')">Pen Down</button>
@@ -93,7 +94,7 @@ async function wifiState(){
  try{
   const w=await(await fetch('/wifi')).json();
   $('joinState').textContent={off:'Not connected to a network.',joining:'Connecting to '+w.ssid+'…',
-   joined:'Connected to '+w.ssid+'. On that network, open http://'+w.ip,
+   joined:'Connected to '+w.ssid+'. On that network, open http://cplotter.local or http://'+w.ip+'/CPlotter',
    failed:'Could not connect to '+w.ssid+'. Check the name and password.'}[w.state];
   $('forget').hidden=!w.ssid;
   if(!filled){$('js').value=w.ssid;$('os').value=w.own;filled=true}
@@ -118,7 +119,10 @@ wifiState();setInterval(wifiState,3000);
 void PlotterServer::begin(const char* apSsid, const char* apPass) {
     WiFi.persistent(false);         // stored in our own settings instead
     WiFi.setAutoReconnect(false);   // handleClient() decides when to retry
-    if (!_started) loadJoin();
+    if (!_started) {
+        loadJoin();
+        WiFi.setHostname(WEB_NAME);  // name shown by the router; must come before mode()
+    }
 
     WiFi.mode(_join.ssid[0] ? WIFI_AP_STA : WIFI_AP);
     if (!WiFi.softAP(apSsid, apPass)) {
@@ -132,6 +136,8 @@ void PlotterServer::begin(const char* apSsid, const char* apPass) {
         _started = true;
         setupPages();
         _server.begin();
+        if (MDNS.begin(WEB_NAME)) MDNS.addService("http", "tcp", HTTP_PORT);
+        else Serial.println("error: could not start " WEB_NAME ".local");
         startJoin();
     }
 }
@@ -196,7 +202,7 @@ bool PlotterServer::handleClient() {
         case JOINING:
             if (up) {
                 _joinState = JOINED;
-                Serial.printf("// WiFi connected: http://%s\n", address().c_str());
+                Serial.printf("// WiFi connected: http://%s/" WEB_NAME "\n", address().c_str());
                 return true;
             }
             if (millis() - _joinAt > WIFI_JOIN_TIMEOUT_MS) {
@@ -286,9 +292,13 @@ void PlotterServer::onWifiSave(AsyncWebServerRequest* r) {
 }
 
 void PlotterServer::setupPages() {
-    _server.on("/", HTTP_GET, [](AsyncWebServerRequest* r) {
-        r->send_P(200, "text/html", INDEX_HTML);
-    });
+    String lower = "/" WEB_NAME;
+    lower.toLowerCase();
+    for (const String& path : {String("/"), String("/" WEB_NAME), lower}) {
+        _server.on(path.c_str(), HTTP_GET, [](AsyncWebServerRequest* r) {
+            r->send_P(200, "text/html", INDEX_HTML);
+        });
+    }
     _server.on("/upload", HTTP_POST,
         [this](AsyncWebServerRequest* r) {
             if (_uploading != r) {

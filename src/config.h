@@ -94,6 +94,7 @@
 #define WIFI_PASS       "plotter123"
 #define WIFI_JOIN_TIMEOUT_MS 20000  // give up joining after this long
 #define WIFI_RETRY_MS        60000  // then try again this often
+#define WEB_NAME        "CPlotter"  // page address http://<ip>/CPlotter, and http://CPlotter.local
 #define HTTP_PORT       80
 
 // Original Cricut Expression OLED (UG-2864ASYDT01, SSD1325, 4-wire SPI)

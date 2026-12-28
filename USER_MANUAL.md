@@ -480,7 +480,10 @@ Over serial, each G-code or HPGL line is answered with `ok` once it is accepted.
 1. Connect your phone or computer to the plotter's network (`PlotterAP`, password `plotter123`).
 2. Open `http://192.168.4.1`.
 3. Under **Connect to your Wi-Fi**, enter your network name and password and press **Connect**.
-4. After a few seconds the page shows the plotter's address on your network. The OLED shows it too.
+4. After a few seconds the page shows the plotter's address on your network. The OLED shows the number too.
+5. Back on your network, open `http://cplotter.local`, or `http://<number>/CPlotter`, for example
+   `http://192.168.1.224/CPlotter`. The number can change when the router restarts; the name does not.
+   Some older phones do not support `.local` names.
 
 The plotter supports 2.4 GHz networks only. Its own network stays on, so you can always return to
 `http://192.168.4.1`. Your phone may briefly lose the connection while the plotter joins, because both
